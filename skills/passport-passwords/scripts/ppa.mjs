@@ -281,12 +281,13 @@ function pairing(f) {
     return line;
   }
   if (invitePid(f)) return "not yet: the pairing code is up, waiting for the Prime to scan it";
-  const lines = log.trim().split("\n"), err = lines.find((l) => l.startsWith("Error: "));
-  const why = err ? [err.slice(7), lines.at(-1).trim()].filter((l, i, a) => a.indexOf(l) === i).join(": ") : "the last invite ended without pairing";
-  return `no: ${why}. Run invite again for a new code.`;
+  stopInvite(f); // the invite is over, however it ended: its code image goes too
+  const err = log.trim().split("\n").find((l) => l.startsWith("Error: "));
+  return `no: ${err ? err.slice(7) : "the last invite ended without pairing. Run invite again for a new code."}`;
 }
 
-// Starts the bridge's invite in the background, prints the QR as text, and returns at once, so it
+// Starts the bridge's invite in the background (it asks the helper to show the code), prints the
+// fallbacks, and returns at once, so it
 // works in harnesses that only show a command's output when it ends. `status` reports the result.
 async function invite(device, opts) {
   needPrimeOk(opts);
