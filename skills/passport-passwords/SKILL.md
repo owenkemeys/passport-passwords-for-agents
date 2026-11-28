@@ -71,4 +71,5 @@ are also MCP tools named `foundation_prime_*`.
 - Fill hangs on "Approve on Passport...": the Passwords app isn't open on the Prime.
 - The Prime won't read the pairing code: make sure the code block isn't wrapping lines (widen the
   window or zoom out), or show the image file `invite` named.
-- No build for this platform: Linux x86_64/aarch64 servers and Windows/Linux user computers only for now.
+- No build for this platform: Linux x86_64/aarch64 servers and Windows/Linux user computers only for
+  now. A Mac can't be the user's computer yet: say so plainly rather than trying to build the helper.

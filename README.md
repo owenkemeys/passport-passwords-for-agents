@@ -24,7 +24,20 @@ agent's computer: passwords-ql-bridge (holds the pairing key) <-- Chromium + Pas
   install/run scripts from the same release, also checked against `releases.json`. They install
   into your user folder. No admin, no service, no firewall change, no remote login.
 - Nothing is sent anywhere except over your own Tailscale network between those two computers.
-  No telemetry. Passwords never pass through the agent or its chat.
+  No telemetry. Passwords go from the Prime into the page, never through the chat.
+
+## Supported computers
+
+| Where | Supported | Checked |
+| --- | --- | --- |
+| Agent's computer, Linux x86_64 or aarch64 | yes | bridge install and dial-test on both |
+| Your computer, Windows x86_64 | yes | real laptop (earlier); launch lines under pwsh on Linux |
+| Your computer, Linux x86_64 or aarch64 | yes | `test/linux-helper-flow.sh` on both, test mode, no USB |
+| Your computer, macOS | **no** | no macOS build of `ql-usb-relay`; `helper-command` refuses it |
+| Agent's computer, macOS or Windows | **no** | no bridge build |
+
+macOS needs `ql-usb-relay` built on a Mac (its USB library links Apple's IOKit, so it can't be
+cross-built from Linux here), then added to the release.
 
 ## Name
 
@@ -40,6 +53,7 @@ manifest from it; `node tools/build.mjs --check` (run by the tests) fails if one
 ## Develop
 
 `node --test` runs the tests. `test/windows-launch-under-pwsh.sh` runs the Windows launch lines under pwsh
-on Linux, from a path with spaces, against the released helper scripts. `node tools/release-manifest.mjs <folder>` rewrites `releases.json`
+on Linux, from a path with spaces, against the released helper scripts; `test/linux-helper-flow.sh`
+runs the Linux paste-in commands and a dial-test through the test-mode helper. `node tools/release-manifest.mjs <folder>` rewrites `releases.json`
 from a folder of release files. `extension/` is a copy of the Passwords extension from
 BitcoinQnA/passport-passwords at the commit in `extension/SOURCE_COMMIT`.
