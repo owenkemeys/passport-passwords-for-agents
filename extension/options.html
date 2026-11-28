@@ -1,0 +1,83 @@
+<!--
+SPDX-FileCopyrightText: 2026 Foundation Devices, Inc. <hello@foundation.xyz>
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Passwords - Settings</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand">
+          <div class="logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22">
+              <path
+                fill="currentColor"
+                d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Zm3 4a1.5 1.5 0 0 1 .75 2.8V19a.75.75 0 0 1-1.5 0v-2.2A1.5 1.5 0 0 1 12 14Z"
+              />
+            </svg>
+          </div>
+          <h1>Passwords</h1>
+        </div>
+        <p class="subtitle">Settings for Passwords on Passport Prime.</p>
+      </header>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Passport Prime</h2>
+          <p class="muted">Open Passwords on Passport Prime, then pair once to give this extension WebUSB access. Pair again after reloading the extension.</p>
+        </div>
+        <div class="card-row">
+          <div class="status-block">
+            <span id="pair-dot" class="dot"></span>
+            <div>
+              <div class="label">Pairing status</div>
+              <div id="pair-status" class="value">Checking…</div>
+            </div>
+          </div>
+          <div class="actions">
+            <button id="pair" class="primary">Pair Passport Prime</button>
+            <button id="forget" class="secondary">Forget pairing</button>
+          </div>
+        </div>
+        <p class="muted small help-text">If Chrome says no compatible devices were found, keep Passwords open on the device, unplug and reconnect USB, then try pairing again.</p>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Developer tools</h2>
+          <p class="muted">Passwords talks to Passport Prime over WebUSB. Simulator controls stay hidden unless developer mode is enabled.</p>
+        </div>
+        <label class="card-row toggle-row">
+          <span>
+            <span class="label">Developer mode</span>
+            <span class="muted small">Show simulator transport settings for local hosted-mode testing.</span>
+          </span>
+          <input type="checkbox" id="developer-mode" />
+        </label>
+        <div id="transport-dev-controls" class="hidden">
+        <label class="card-row toggle-row">
+          <span>
+            <span class="label">Simulator mode</span>
+            <span class="muted small">Use a local WebSocket (<code>ws://127.0.0.1:9876</code>) instead of WebUSB.</span>
+          </span>
+          <input type="checkbox" id="sim-mode" />
+        </label>
+        <div class="card-row">
+          <span>
+            <span class="label">WebSocket URL</span>
+            <span class="muted small">Only used when simulator mode is on.</span>
+          </span>
+          <input type="text" id="ws-url" />
+        </div>
+        </div>
+      </section>
+    </main>
+
+    <script src="options.js" type="module"></script>
+  </body>
+</html>

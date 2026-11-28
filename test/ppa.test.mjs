@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { dataDir, helperCommand, platformAsset, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
+
+const ppa = path.resolve("skills/passport-passwords/scripts/ppa.mjs");
+const releases = JSON.parse(fs.readFileSync("releases.json", "utf8"));
+const cli = (args, env = {}) => spawnSync("node", [ppa, ...args], { encoding: "utf8", env: { ...process.env, ...env } });
+
+test("the slug comes from the one display name", () => {
+  assert.equal(slugify("Passport Passwords for Agents"), "passport-passwords-for-agents");
+  assert.equal(slug, slugify(JSON.parse(fs.readFileSync("plugin.config.json", "utf8")).displayName));
+});
+
+test("every generated manifest is current and carries the name", () => {
+  const r = spawnSync("node", ["tools/build.mjs", "--check"], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  for (const f of ["plugin.json", ".claude-plugin/plugin.json", ".cursor-plugin/plugin.json"]) {
+    assert.equal(JSON.parse(fs.readFileSync(f, "utf8")).name, slug, f);
+  }
+});
+
+test("renaming in plugin.config.json reaches every manifest", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ppa-rename-"));
+  fs.cpSync(".", dir, { recursive: true, filter: (p) => !p.includes(".git") });
+  const cfgPath = path.join(dir, "plugin.config.json");
+  const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+  cfg.displayName = "Prime Fill";
+  fs.writeFileSync(cfgPath, JSON.stringify(cfg));
+  assert.equal(spawnSync("node", ["tools/build.mjs"], { cwd: dir }).status, 0);
+  const all = ["plugin.json", "mcp.json", ".mcp.json", "cursor-mcp.json", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".cursor-plugin/plugin.json", ".agents/plugins/marketplace.json"]
+    .map((f) => fs.readFileSync(path.join(dir, f), "utf8")).join("\n").replace(/https:\/\/\S+/g, ""); // the repo URL is a location, not the name
+  assert.ok(!all.includes("passport-passwords-for-agents"), "old name survived the rename");
+  assert.ok(all.includes("prime-fill"));
+});
+
+test("unpacked extension ID matches Chrome's (known pair from the demo box)", () => {
+  assert.equal(unpackedExtensionId("/workspace/prime-ql-autofill/passport-passwords/extension"), "hmhfapggphalabfmcdkkocjgbggbhilf");
+});
+
+test("a download that doesn't match releases.json is refused", () => {
+  const name = "passwords-ql-bridge-linux-x86_64";
+  assert.throws(() => verify(name, Buffer.from("tampered")), /checksum mismatch/);
+  assert.throws(() => verify("not-in-release", Buffer.from("x")), /not listed/);
+});
+
+test("bridge asset is picked per server architecture, and other platforms say so", () => {
+  assert.equal(platformAsset("passwords-ql-bridge", "linux", "arm64"), "passwords-ql-bridge-linux-aarch64");
+  assert.equal(platformAsset("passwords-ql-bridge", "linux", "x64"), "passwords-ql-bridge-linux-x86_64");
+  assert.throws(() => platformAsset("passwords-ql-bridge", "darwin", "arm64"), /no passwords-ql-bridge build/);
+});
+
+test("helper commands pin every file to its release checksum", () => {
+  const win = helperCommand("windows", true);
+  for (const f of ["ql-usb-relay-windows-x86_64.exe", "install-helper.ps1", "run-helper.ps1"]) {
+    assert.ok(win.includes(releases.assets[f].toUpperCase()), f);
+  }
+  assert.match(win, /'-Test'/);
+  assert.doesNotMatch(helperCommand("windows", false), /-Test/);
+  const lin = helperCommand("linux-aarch64", true);
+  for (const f of ["ql-usb-relay-linux-aarch64", "install-helper.sh", "run-helper.sh"]) assert.ok(lin.includes(releases.assets[f]), f);
+  assert.match(lin, /run-helper\.sh --test$/);
+  assert.throws(() => helperCommand("macos"), /no macOS build/);
+});
+
+test("Prime-prompting steps refuse without confirmation, and always under PPA_BLOCK_PRIME", () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), "ppa-data-"));
+  for (const cmd of ["invite", "serve"]) {
+    let r = cli([cmd, "laptop"], { PPA_DATA: data });
+    assert.notEqual(r.status, 0); assert.match(r.stderr, /--confirmed-at-prime/);
+    r = cli([cmd, "laptop", "--confirmed-at-prime"], { PPA_DATA: data, PPA_BLOCK_PRIME: "1" });
+    assert.notEqual(r.status, 0); assert.match(r.stderr, /PPA_BLOCK_PRIME/);
+  }
+});
+
+test("data folder is the same for the CLI and MCP, and can be overridden", () => {
+  assert.equal(dataDir({ PPA_DATA: "/x" }), "/x");
+  assert.equal(dataDir({ XDG_DATA_HOME: "/d" }), path.join("/d", slug));
+});
+
+test("MCP lists only prompt-free tools and answers a call", () => {
+  const input = [
+    { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } },
+    { jsonrpc: "2.0", method: "notifications/initialized" },
+    { jsonrpc: "2.0", id: 2, method: "tools/list" },
+    { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "foundation_prime_helper_command", arguments: { target: "windows", test: true } } },
+  ].map((m) => JSON.stringify(m)).join("\n") + "\n";
+  const r = spawnSync("node", [ppa, "mcp"], { input, encoding: "utf8" });
+  const msgs = r.stdout.trim().split("\n").map((l) => JSON.parse(l));
+  const names = msgs.find((m) => m.id === 2).result.tools.map((t) => t.name);
+  assert.ok(names.includes("foundation_prime_status"));
+  assert.ok(!names.some((n) => /invite|serve|fill/.test(n)), names.join());
+  assert.match(msgs.find((m) => m.id === 3).result.content[0].text, /Invoke-WebRequest/);
+});
+
+test("no compiled files or secrets in the package", () => {
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+    e.name === ".git" || e.name === "node_modules" ? [] : e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]);
+  for (const f of walk(".")) {
+    const head = fs.readFileSync(f).subarray(0, 4);
+    assert.ok(!(head[0] === 0x7f && head.toString("latin1", 1, 4) === "ELF") && head.toString("latin1", 0, 2) !== "MZ", `binary: ${f}`);
+    assert.ok(!/\.state$|\.pem$|\.key$/.test(f), `secret-looking file: ${f}`);
+  }
+});

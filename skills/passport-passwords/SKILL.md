@@ -1,0 +1,61 @@
+---
+name: passport-passwords
+description: Set up and use Passport Prime autofill, so you can log in to sites in your browser with passwords the user releases on their Passport Prime. Use when the user wants you to fill a login from their Prime, or to set up the Prime, its USB helper, Tailscale link, or the Passwords browser extension.
+---
+
+# Passport Prime autofill
+
+The user's Passport Prime is plugged into **their** computer (usually a laptop). You run somewhere
+else, usually a server on the same Tailscale network (tailnet). A small keyless helper on the
+user's computer passes encrypted records between the Prime's USB port and your computer. Your
+computer runs the bridge (it holds the pairing key) and the browser with the Passwords extension.
+The user taps **Release** on the Prime for every fill. Passwords go from the Prime straight into
+the page field. You never see them, and they are never in this chat.
+
+All commands below are `node <this skill's folder>/scripts/ppa.mjs <command>`. The same safe steps
+are also MCP tools named `foundation_prime_*`.
+
+## Rules
+
+- Never trigger anything that makes the Prime show a prompt (`invite`, `serve`, a fill) until the
+  user says they are at the Prime. Tell them what they will tap and that it times out.
+  Those commands refuse to run without `--confirmed-at-prime`.
+- Never ask for a password, PIN, seed or key in chat. Never read, copy or print `bridge.state`.
+- Never set up remote login on the user's computer (no SSH server, no Tailscale SSH, no RDP), no
+  services or startup entries, no firewall changes. The helper runs in a window the user can close.
+- If the Prime denies a release, stop and tell the user. Don't retry around it.
+
+## Setup (once)
+
+1. `status`. Needs Tailscale running here. If it isn't, ask the user to put this computer on their tailnet.
+2. `install`. Downloads the bridge from the pinned release and checks its SHA-256.
+3. `init --name "<short name>"`. Creates this computer's identity. The Prime will show this name.
+4. `devices`. Ask the user which one has the Prime plugged in, if it isn't obvious.
+5. `helper-command <windows|linux-x86_64|linux-aarch64> --test`. Give the output to the user to paste on
+   that computer (or run it there yourself if you have a tool for that computer). It downloads and
+   checks the helper, installs it in their user folder, and opens it in a window in test mode
+   (no USB, no Prime prompt).
+6. `check <device>` then `dial-test <device>`. Expect `dial-test ok`. Then ask the user to close the test window.
+7. Browser. If you have your own browser with Chrome extensions, load `<plugin>/extension` unpacked
+   (chrome://extensions, Developer mode, Load unpacked). On a server without one, run `browser`.
+   In the extension's options page, turn on Developer mode, then Simulator mode.
+8. Pair, with the user at the Prime: have them start the helper for real (`helper-command <target>`
+   without `--test`, or just re-run the last line of it without `-Test`), then
+   `invite <device> --confirmed-at-prime`. Show the user the QR image it writes. On the Prime:
+   Settings > Quantum Link > Connect new peer > Scan a code, then accept.
+
+## Fill
+
+1. Ask the user to be at the Prime, with the helper window open and the Passwords app open on the Prime.
+2. Start `serve <device> --confirmed-at-prime` in the background. The Prime asks to allow this
+   computer the first time.
+3. In the browser, open the login page and click **Fill with Passport** on the login field.
+   The Prime shows the site; the user checks it and taps Release. The button changes to **Filled**.
+4. When done, stop `serve`. The user closes the helper window; it removes the Tailscale forward.
+
+## When it fails
+
+- `check` fails: the helper window is closed, or Tailscale isn't running on the user's computer.
+- `dial-test` fails but `check` works: the helper was started without test mode, or another program has the port.
+- Fill hangs on "Approve on Passport...": the Passwords app isn't open on the Prime.
+- No build for this platform: Linux x86_64/aarch64 servers and Windows/Linux user computers only for now.

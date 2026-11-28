@@ -1,0 +1,20 @@
+{
+  "name": "passport-passwords-for-agents-dev",
+  "interface": {
+    "displayName": "Passport Passwords for Agents"
+  },
+  "plugins": [
+    {
+      "name": "passport-passwords-for-agents",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "passport-passwords-for-agents-dev",
+  "owner": {
+    "name": "Owen Kemeys"
+  },
+  "plugins": [
+    {
+      "name": "passport-passwords-for-agents",
+      "source": "./",
+      "description": "Fill logins from your Passport Prime into your agent's browser. The Prime stays plugged into your own computer; you tap Release on it for every fill."
+    }
+  ]
+}

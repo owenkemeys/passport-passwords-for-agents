@@ -1,0 +1,20 @@
+{
+  "name": "passport-passwords-for-agents",
+  "version": "0.1.0",
+  "description": "Fill logins from your Passport Prime into your agent's browser. The Prime stays plugged into your own computer; you tap Release on it for every fill.",
+  "author": {
+    "name": "Owen Kemeys",
+    "url": "https://github.com/owenkemeys"
+  },
+  "homepage": "https://github.com/owenkemeys/passport-passwords-for-agents",
+  "repository": "https://github.com/owenkemeys/passport-passwords-for-agents",
+  "license": "GPL-3.0-or-later",
+  "keywords": [
+    "passport-prime",
+    "passwords",
+    "autofill",
+    "browser",
+    "tailscale"
+  ],
+  "displayName": "Passport Passwords for Agents"
+}

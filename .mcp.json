@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "passport-passwords-for-agents": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/skills/passport-passwords/scripts/ppa.mjs",
+        "mcp"
+      ]
+    }
+  }
+}
