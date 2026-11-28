@@ -43,3 +43,35 @@ node "$ppa" fill http://127.0.0.1:18089/ --confirmed-at-prime | tee "$W/fill2.ou
 grep -q "^fill: not filled (Open Passwords on Prime)" "$W/fill2.out" || fail "app-closed label"
 grep -q "the bridge says: Open the Passwords app on your Passport Prime, then try again" "$W/fill2.out" || fail "app-closed message"
 echo "ok: with the Passwords app closed, fill says to open it"
+
+# The same through the MCP server, as a Grok Bot agent drives it: refused without the confirmation,
+# then open and fill with it.
+kill "$standin"; wait "$standin" 2>/dev/null || true
+node "$here/test/standin-bridge.mjs" 18089 19877 "$PPA_DATA/serve.log" & standin=$!
+sleep 0.5
+node --input-type=module - "$ppa" > "$W/mcp.out" <<'JS'
+import { spawn } from "node:child_process";
+import readline from "node:readline";
+const p = spawn("node", [process.argv[2], "mcp"], { stdio: ["pipe", "pipe", "inherit"] });
+const rl = readline.createInterface({ input: p.stdout });
+const waiting = new Map();
+rl.on("line", (l) => { const m = JSON.parse(l); waiting.get(m.id)?.(m); });
+let n = 0;
+const rpc = (method, params) => new Promise((resolve) => { const id = ++n; waiting.set(id, resolve); p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n"); });
+const tool = async (name, args) => (await rpc("tools/call", { name, arguments: args })).result;
+await rpc("initialize", { protocolVersion: "2025-06-18" });
+const url = "http://127.0.0.1:18089/";
+const refused = await tool("foundation_prime_fill", { url });
+console.log("refused:", refused.isError, refused.content[0].text.slice(0, 40));
+console.log("open:", (await tool("foundation_prime_open", { url })).content[0].text.slice(0, 60));
+const filled = await tool("foundation_prime_fill", { url, submit: true, user_confirmed_at_prime: true });
+console.log(filled.content[0].text);
+console.log("stop:", (await tool("foundation_prime_stop", {})).content[0].text.split("\n")[0]);
+p.kill();
+JS
+cat "$W/mcp.out"
+grep -q "^refused: true refused: this step makes the Prime" "$W/mcp.out" || fail "MCP fill ran without the confirmation"
+grep -q "^fill: filled" "$W/mcp.out" || fail "MCP fill"
+grep -q "username field: 17 characters; password field: 24 characters" "$W/mcp.out" || fail "MCP field lengths"
+grep -q "not-a-real-password" "$W/mcp.out" && fail "the password value was printed"
+echo "ok: over MCP, fill refused without user_confirmed_at_prime, then opened, filled and submitted with it"

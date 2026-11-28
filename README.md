@@ -55,7 +55,7 @@ manifest from it; `node tools/build.mjs --check` (run by the tests) fails if one
 - Claude Code: `claude plugin marketplace add <this folder>` then `claude plugin install passport-passwords-for-agents@passport-passwords-for-agents-dev`
 - Codex: `codex plugin marketplace add <this folder>` then `codex plugin add passport-passwords-for-agents@passport-passwords-for-agents-dev`
 - Grok Bot: from the marketplace once listed (`.cursor-plugin/plugin.json`). The Grok CLI loads the same
-  layout: `grok plugin install --trust <this folder>`, then `grok mcp doctor` should list 9 tools.
+  layout: `grok plugin install --trust <this folder>`, then `grok mcp doctor` should list 13 tools.
 
 ## Develop
 

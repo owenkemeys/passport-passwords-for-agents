@@ -13,14 +13,33 @@ The user taps **Release** on the Prime for every fill. Passwords go from the Pri
 the page field, never through this chat. Don't read a filled password field back out of the page
 (for example over the browser's debugging port); `fill` reports only its length. Just submit the form.
 
-All commands below are `node <this skill's folder>/scripts/ppa.mjs <command>`. The same safe steps
-are also MCP tools named `foundation_prime_*`.
+All commands below are `node <this skill's folder>/scripts/ppa.mjs <command>`. The same steps are
+MCP tools named `foundation_prime_<command>` (for example `foundation_prime_fill`). The tools that
+make the Prime show a prompt (`invite`, `serve`, `fill`) take a required `user_confirmed_at_prime`
+boolean in place of `--confirmed-at-prime`, and refuse unless it is `true`.
+
+## Which browser the password lands in
+
+Use the plugin's own Chromium: `browser`, `open <url>`, `fill <url>`. That is the supported path
+for every agent, including Grok Bot and agents on a server with no desktop. `browser` starts a
+separate Chromium on the agent's computer with the Passwords extension loaded and already set up
+for the bridge. The password goes from the Prime into the login page inside **that** Chromium, and
+nowhere else.
+
+It does not replace or change any browser the user or the agent already uses. A page open in your
+own desktop browser, or in the user's browser, will **not** be filled: that browser does not have
+the extension, and this plugin doesn't install it there. If you must use a browser of your own, you
+have to load `<plugin>/extension` into it unpacked and set it up for the bridge yourself, which is
+not a supported path. So open the login page with `open` and fill it with `fill`, then carry on
+from that page (`fill --submit` submits it; the page stays open in that Chromium, reachable over
+DevTools on 127.0.0.1:9222).
 
 ## Rules
 
 - Never trigger anything that makes the Prime show a prompt (`invite`, `serve`, a fill) until the
-  user says they are at the Prime. Tell them what they will tap and that it times out.
-  Those commands refuse to run without `--confirmed-at-prime`.
+  user says they are at the Prime. Tell them what they will tap and that it times out (the Allow
+  or Release prompt lapses after about 5 minutes).
+  Those commands refuse to run without `--confirmed-at-prime` (MCP: `user_confirmed_at_prime: true`).
 - Never ask for a password, PIN, seed or key in chat. Never read, copy or print `bridge.state`.
 - Never set up remote login on the user's computer (no SSH server, no Tailscale SSH, no RDP), no
   services or startup entries, no firewall changes. The helper runs only until stopped: on Windows
@@ -66,7 +85,7 @@ Do every step that needs no Prime first, so the user waits only for the Prime it
    checks it has the **Fill with Passport** button. None of these touches the Prime.
 2. Ask the user to be at the Prime, unlocked, with the helper running and **the Passwords app open
    on the Prime**. Tell them they will tap **Release** for this site, and that the prompt times out.
-3. When they say they're there, run, in one go:
+3. When they say they're there (MCP: pass `user_confirmed_at_prime: true`), run, in one go:
    `serve <device> --confirmed-at-prime` then `fill <login URL> --confirmed-at-prime`.
    `serve` starts the bridge in the background and returns once it is connected (about a second;
    the first time ever, the Prime asks to allow this computer first). `fill` clicks the button at

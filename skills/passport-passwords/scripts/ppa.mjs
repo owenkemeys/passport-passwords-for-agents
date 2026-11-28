@@ -667,7 +667,17 @@ async function fill(url, device, opts) {
 
 // ---- MCP (stdio, newline-delimited JSON-RPC). Only steps that never prompt the Prime. ------------
 
-const TOOLS = [
+const CONFIRM = { type: "boolean", description: "Must be true. Set it only after the user has told you they are at the Prime, unlocked. The tool refuses otherwise." };
+
+// The MCP form of --confirmed-at-prime: the caller must pass the real boolean true.
+export function gate(args, extra = {}) {
+  if (args.user_confirmed_at_prime !== true) {
+    throw new Error("refused: this step makes the Prime show a prompt that times out after about 5 minutes. Ask the user to go to the Prime (unlocked, Passwords app open) and to tell you when they are there. Only then call this tool again with user_confirmed_at_prime set to true.");
+  }
+  return { confirmedAtPrime: true, ...extra };
+}
+
+export const TOOLS = [
   ["foundation_prime_status", "Show what is set up for Passport Prime autofill on this computer: Tailscale, bridge, identity, pairing. Never prompts the Prime.", {}, () => status()],
   ["foundation_prime_install", "Download the bridge for this computer from the pinned GitHub release and check its SHA-256. Never prompts the Prime.", {}, () => install()],
   ["foundation_prime_init", "Create this computer's QL identity (a key kept only in the bridge's state file). Never prompts the Prime.", { name: { type: "string", description: "Name the Prime shows for this computer" } }, (a) => init(a.name)],
@@ -676,8 +686,34 @@ const TOOLS = [
   ["foundation_prime_check", "Check that the helper's port is reachable on that device over Tailscale. Never prompts the Prime.", { device: { type: "string" } }, (a) => check(a.device)],
   ["foundation_prime_browser", "Start Chromium with the Passwords extension for this agent (or reuse it) and set the extension up for the bridge. Never prompts the Prime.", {}, () => browser()],
   ["foundation_prime_open", "Open a login page in the plugin's browser ahead of a fill and check it has the Fill with Passport button. Never prompts the Prime.", { url: { type: "string" } }, (a) => openPage(a.url)],
+  // The tools below make the Prime show a prompt (Allow or Release), which lapses after about 5 minutes.
+  // They refuse unless the caller passes user_confirmed_at_prime: true.
+  ["foundation_prime_invite", "PROMPTS THE PRIME. Pair this computer with the Prime: the helper opens a QR code in a browser on the user's computer, and the user scans it with the Prime (Settings > Quantum Link > Connect new peer > Scan a code). Returns at once; run foundation_prime_status until it says paired. Refuses unless user_confirmed_at_prime is true: only pass true after the user said they are at the Prime. The pairing code lapses after 10 minutes.", { device: { type: "string", description: "Tailscale device the Prime is plugged into (see foundation_prime_devices)" }, user_confirmed_at_prime: CONFIRM }, (a) => invite(a.device, gate(a)), ["device"]],
+  ["foundation_prime_serve", "PROMPTS THE PRIME. Start the bridge in the background and connect to the Prime; the first time ever, the Prime asks the user to Allow this computer (times out after about 5 minutes). Returns once connected. Do foundation_prime_browser and foundation_prime_open first. Refuses unless user_confirmed_at_prime is true: only pass true after the user said they are at the Prime, unlocked, with the Passwords app open.", { device: { type: "string", description: "Tailscale device the Prime is plugged into" }, user_confirmed_at_prime: CONFIRM }, (a) => serve(a.device, gate(a)), ["device"]],
+  ["foundation_prime_fill", "PROMPTS THE PRIME. Click Fill with Passport on the login page in the plugin's own Chromium, so the Prime shows a Release prompt for that site (the user checks the site and taps Release; it times out after about 5 minutes). Waits for the tap. Returns only: filled or not, the username and password field lengths, and timings. Never returns the values, and never read the filled field back yourself. Needs the bridge running (foundation_prime_serve). Refuses unless user_confirmed_at_prime is true.", { url: { type: "string", description: "The login page's http(s) URL, as opened with foundation_prime_open" }, device: { type: "string", description: "Only needed if the bridge is not running yet" }, submit: { type: "boolean", description: "Submit the login form after a successful fill" }, user_confirmed_at_prime: CONFIRM }, (a) => fill(a.url, a.device, gate(a, { submit: a.submit === true })), ["url"]],
+  ["foundation_prime_stop", "Stop the bridge and the plugin's Chromium. Never prompts the Prime.", {}, () => stop()],
   ["foundation_prime_dial_test", "Echo one record through the helper started in test mode. Never prompts the Prime.", { device: { type: "string" } }, (a) => dialTest(a.device)],
 ];
+
+// What the server tells a client about one tool. Required: the device or url, and always the confirmation.
+export function toolListing([name, description, props, , required]) {
+  const must = required || Object.keys(props).filter((k) => k === "device" || k === "target" || k === "url");
+  return { name, description, inputSchema: { type: "object", properties: props, required: [...new Set([...must, ...("user_confirmed_at_prime" in props ? ["user_confirmed_at_prime"] : [])])] } };
+}
+
+// Sent to the agent when it connects, so it has the rules and the order without reading SKILL.md.
+// Keep it in step with skills/passport-passwords/SKILL.md.
+export const INSTRUCTIONS = `Passport Prime autofill: log in to sites with passwords the user releases on their Passport Prime, which is plugged into THEIR computer (usually a laptop), not this one.
+
+WHERE THE PASSWORD GOES: this plugin starts its own separate Chromium on this computer with the Passwords extension loaded (foundation_prime_browser, foundation_prime_open, foundation_prime_fill). That Chromium is the supported way for every agent, including Grok Bot. The password goes from the Prime into the login page inside that Chromium, and nowhere else. It does not replace or change any browser the user uses, and it will NOT fill a page in your own desktop browser or in the user's browser unless that browser has this extension loaded and set up for the bridge, which this plugin does not do. So open the login page with foundation_prime_open and fill it with foundation_prime_fill; do not navigate your own browser to it and expect a fill.
+
+RULES: Never call foundation_prime_invite, foundation_prime_serve or foundation_prime_fill until the user has told you they are at the Prime, unlocked, with the Passwords app open on it. They need user_confirmed_at_prime: true and refuse without it. The Allow or Release prompt on the Prime times out after about 5 minutes, so tell the user what they will tap first. Never ask for a password, PIN, seed or key in chat. Never read, copy or print bridge.state. Never read a filled password field back out of the page; foundation_prime_fill reports only filled or not and field lengths, then just submit the form (submit: true). Never set up remote login, services, startup entries or firewall changes on the user's computer. If the Prime denies a release (not filled, Rejected), stop and tell the user; do not retry around it.
+
+SETUP, once: foundation_prime_status; foundation_prime_install; foundation_prime_init with a short name; foundation_prime_devices (which device has the Prime); foundation_prime_helper_command for that device (the user pastes it on their computer to start the USB helper); foundation_prime_check, then foundation_prime_dial_test; then, with the user at the Prime, foundation_prime_invite and poll foundation_prime_status until paired. The page the helper opens on the user's computer shows the QR code to scan, and the QID there should match the one invite returns.
+
+EACH LOGIN, before asking the user anything: foundation_prime_status (run install again if it says the bridge is out of date), foundation_prime_check, foundation_prime_browser, foundation_prime_open with the login URL. Then ask the user to be at the Prime with the Passwords app open and tell you when they are. Then foundation_prime_serve (starts the bridge and connects; the first time the user taps Allow) and foundation_prime_fill. When finished, foundation_prime_stop.
+
+WHEN IT FAILS: "Open Passwords on Prime" means the Passwords app is not open on the Prime: ask the user to open it, then call fill again (nothing to restart). "Reconnect USB" or serve cannot reach the Prime: the helper stopped, the cable, or the Prime is locked; check it with foundation_prime_check.`;
 
 function mcp() {
   const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");
@@ -690,11 +726,11 @@ function mcp() {
     if (id === undefined) return; // notifications
     try {
       if (method === "initialize") {
-        return send({ jsonrpc: "2.0", id, result: { protocolVersion: PROTOCOLS.includes(params?.protocolVersion) ? params.protocolVersion : PROTOCOLS[0], capabilities: { tools: {} }, serverInfo: { name: slug, version: config.version } } });
+        return send({ jsonrpc: "2.0", id, result: { protocolVersion: PROTOCOLS.includes(params?.protocolVersion) ? params.protocolVersion : PROTOCOLS[0], capabilities: { tools: {} }, serverInfo: { name: slug, version: config.version }, instructions: INSTRUCTIONS } });
       }
       if (method === "ping") return send({ jsonrpc: "2.0", id, result: {} });
       if (method === "tools/list") {
-        return send({ jsonrpc: "2.0", id, result: { tools: TOOLS.map(([name, description, props]) => ({ name, description, inputSchema: { type: "object", properties: props, required: Object.keys(props).filter((k) => k === "device" || k === "target" || k === "url") } })) } });
+        return send({ jsonrpc: "2.0", id, result: { tools: TOOLS.map((tool) => toolListing(tool)) } });
       }
       if (method === "tools/call") {
         const tool = TOOLS.find((t) => t[0] === params.name);

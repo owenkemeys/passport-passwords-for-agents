@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import zlib from "node:zlib";
-import { bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
+import { INSTRUCTIONS, TOOLS, bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
 
 const ppa = path.resolve("skills/passport-passwords/scripts/ppa.mjs");
 const releases = JSON.parse(fs.readFileSync("releases.json", "utf8"));
@@ -163,19 +163,83 @@ test("data folder is the same for the CLI and MCP, and can be overridden", () =>
   assert.equal(dataDir({ XDG_DATA_HOME: "/d" }), path.join("/d", slug));
 });
 
-test("MCP lists only prompt-free tools and answers a call", () => {
-  const input = [
-    { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } },
+// Runs the MCP server over stdio with the given requests; returns the replies by id.
+function mcpCall(calls, env = {}) {
+  const input = [{ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } },
     { jsonrpc: "2.0", method: "notifications/initialized" },
-    { jsonrpc: "2.0", id: 2, method: "tools/list" },
-    { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "foundation_prime_helper_command", arguments: { target: "windows", test: true } } },
-  ].map((m) => JSON.stringify(m)).join("\n") + "\n";
-  const r = spawnSync("node", [ppa, "mcp"], { input, encoding: "utf8" });
-  const msgs = r.stdout.trim().split("\n").map((l) => JSON.parse(l));
-  const names = msgs.find((m) => m.id === 2).result.tools.map((t) => t.name);
-  assert.ok(names.includes("foundation_prime_status"));
-  assert.ok(!names.some((n) => /invite|serve|fill/.test(n)), names.join());
-  assert.match(msgs.find((m) => m.id === 3).result.content[0].text, /Invoke-WebRequest/);
+    ...calls.map((c, i) => ({ jsonrpc: "2.0", id: i + 2, ...c }))].map((m) => JSON.stringify(m)).join("\n") + "\n";
+  const r = spawnSync("node", [ppa, "mcp"], { input, encoding: "utf8", env: { ...process.env, ...env } });
+  return Object.fromEntries(r.stdout.trim().split("\n").map((l) => JSON.parse(l)).map((m) => [m.id, m]));
+}
+const call = (name, args) => ({ method: "tools/call", params: { name, arguments: args } });
+
+test("MCP serves every step, and the ones that prompt the Prime require the confirmation", () => {
+  const out = mcpCall([{ method: "tools/list" }, call("foundation_prime_helper_command", { target: "windows", test: true })]);
+  const tools = Object.fromEntries(out[2].result.tools.map((t) => [t.name, t]));
+  for (const n of ["status", "install", "init", "devices", "helper_command", "check", "browser", "open", "dial_test", "invite", "serve", "fill", "stop"]) assert.ok(tools[`foundation_prime_${n}`], n);
+  assert.equal(Object.keys(tools).length, 13);
+  for (const n of ["invite", "serve", "fill"]) {
+    const t = tools[`foundation_prime_${n}`];
+    assert.equal(t.inputSchema.properties.user_confirmed_at_prime.type, "boolean", n);
+    assert.ok(t.inputSchema.required.includes("user_confirmed_at_prime"), n);
+    assert.match(t.description, /^PROMPTS THE PRIME/, n);
+    assert.match(t.description, /user_confirmed_at_prime/, n);
+  }
+  assert.match(tools.foundation_prime_fill.description, /5 minutes/);
+  assert.deepEqual(tools.foundation_prime_fill.inputSchema.required.sort(), ["url", "user_confirmed_at_prime"]);
+  assert.equal(tools.foundation_prime_fill.inputSchema.properties.submit.type, "boolean");
+  for (const n of ["status", "install", "init", "devices", "helper_command", "check", "browser", "open", "dial_test", "stop"]) {
+    assert.ok(!("user_confirmed_at_prime" in tools[`foundation_prime_${n}`].inputSchema.properties), `${n} needs no confirmation`);
+  }
+  assert.match(out[3].result.content[0].text, /Invoke-WebRequest/);
+});
+
+test("the prompting tools refuse without the confirmation, and a truthy non-boolean is not enough", () => {
+  const data = tmp("ppa-data-");
+  const refused = [];
+  for (const [name, args] of [["invite", { device: "laptop" }], ["serve", { device: "laptop" }], ["fill", { url: "http://127.0.0.1:1/" }]]) {
+    for (const extra of [{}, { user_confirmed_at_prime: false }, { user_confirmed_at_prime: "true" }, { user_confirmed_at_prime: 1 }]) {
+      refused.push(call(`foundation_prime_${name}`, { ...args, ...extra }));
+    }
+  }
+  const out = mcpCall(refused, { PPA_DATA: data });
+  for (const id of Object.keys(out).filter((i) => i > 1)) {
+    assert.equal(out[id].result.isError, true, id);
+    assert.match(out[id].result.content[0].text, /^refused: .*times out after about 5 minutes.*user_confirmed_at_prime set to true/, id);
+  }
+  assert.equal(Object.keys(out).length, 13);
+  assert.ok(!fs.existsSync(path.join(data, "invite.log")) && !fs.existsSync(path.join(data, "serve.log")), "nothing was started");
+});
+
+test("with the confirmation the tools go on to their own checks, and PPA_BLOCK_PRIME still stops them", () => {
+  const data = tmp("ppa-data-");
+  let out = mcpCall([call("foundation_prime_serve", { device: "laptop", user_confirmed_at_prime: true })], { PPA_DATA: data, PPA_BLOCK_PRIME: "1" });
+  assert.match(out[2].result.content[0].text, /PPA_BLOCK_PRIME/);
+  out = mcpCall([call("foundation_prime_invite", { device: "laptop", user_confirmed_at_prime: true }),
+    call("foundation_prime_fill", { url: "not a url", user_confirmed_at_prime: true })], { PPA_DATA: data });
+  assert.match(out[2].result.content[0].text, /bridge is not installed/); // past the gate, stopped by its own check
+  assert.match(out[3].result.content[0].text, /needs the login page's URL/);
+  out = mcpCall([call("foundation_prime_stop", {})], { PPA_DATA: data });
+  assert.match(out[2].result.content[0].text, /the bridge was not running/);
+});
+
+test("the MCP instructions carry the rules, the order, and where the password lands", () => {
+  const out = mcpCall([]);
+  const text = out[1].result.instructions;
+  assert.equal(text, INSTRUCTIONS);
+  for (const re of [
+    /own separate Chromium/, /supported way for every agent, including Grok Bot/,
+    /goes from the Prime into the login page inside that Chromium, and nowhere else/,
+    /does not replace or change any browser/, /will NOT fill a page in your own desktop browser/,
+    /user_confirmed_at_prime: true/, /Passwords app open/, /about 5 minutes/, /Never read a filled password field back/,
+    /Never ask for a password, PIN, seed or key in chat/, /bridge\.state/, /Rejected/, /Open Passwords on Prime/,
+  ]) assert.match(text, re);
+  // every tool the instructions name exists
+  for (const n of text.match(/foundation_prime_\w+/g)) assert.ok(TOOLS.some((t) => t[0] === n), n);
+  // and SKILL.md says the same about the browser
+  const skill = fs.readFileSync("skills/passport-passwords/SKILL.md", "utf8");
+  for (const re of [/## Which browser the password lands in/, /supported path\s+for every agent, including Grok Bot/, /nowhere else/, /will \*\*not\*\* be filled/, /does not replace or change any browser/]) assert.match(skill, re);
+  assert.ok(text.length < 4500, `instructions are ${text.length} characters`);
 });
 
 test("no compiled files or secrets in the package", () => {
