@@ -5,7 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { dataDir, helperCommand, platformAsset, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
+import zlib from "node:zlib";
+import { dataDir, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
 
 const ppa = path.resolve("skills/passport-passwords/scripts/ppa.mjs");
 const releases = JSON.parse(fs.readFileSync("releases.json", "utf8"));
@@ -75,6 +76,47 @@ test("Prime-prompting steps refuse without confirmation, and always under PPA_BL
     r = cli([cmd, "laptop", "--confirmed-at-prime"], { PPA_DATA: data, PPA_BLOCK_PRIME: "1" });
     assert.notEqual(r.status, 0); assert.match(r.stderr, /PPA_BLOCK_PRIME/);
   }
+});
+
+// A greyscale PNG of `grid` (true = dark) laid out like the bridge's: 4-module quiet zone, square
+// modules, and rows using every PNG filter so the decoder's unfiltering is exercised.
+function qrPng(grid, m) {
+  const n = grid.length, w = (n + 8) * m;
+  const px = (x, y) => { const r = Math.floor(y / m) - 4, c = Math.floor(x / m) - 4; return r >= 0 && c >= 0 && r < n && c < n && grid[r][c] ? 0 : 255; };
+  const raw = Buffer.alloc(w * (w + 1));
+  for (let y = 0; y < w; y++) {
+    const f = y % 5; raw[y * (w + 1)] = f;
+    for (let x = 0; x < w; x++) {
+      const a = x ? px(x - 1, y) : 0, b = y ? px(x, y - 1) : 0, c = x && y ? px(x - 1, y - 1) : 0;
+      const pa = Math.abs(b - c), pb = Math.abs(a - c), pc = Math.abs(a + b - 2 * c);
+      const pred = [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][f];
+      raw[y * (w + 1) + 1 + x] = (px(x, y) - pred) & 255;
+    }
+  }
+  const chunk = (type, body) => { const h = Buffer.alloc(8); h.writeUInt32BE(body.length); h.write(type, 4, "latin1"); return Buffer.concat([h, body, Buffer.alloc(4)]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(w, 4); ihdr[8] = 8;
+  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+test("the pairing QR is printed as text, module for module", () => {
+  const n = 25;
+  // finder-like corner so the top-left module is dark, the rest a fixed pattern
+  const grid = Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, c) => (r < 7 && c < 7) ? (r % 6 === 0 || c % 6 === 0 || (r > 1 && r < 5 && c > 1 && c < 5)) : (r * 7 + c * 3) % 5 < 2));
+  const text = qrText(qrPng(grid, 7)).split("\n");
+  assert.equal(text.length, n + 4);
+  const light = (r, c) => !(r >= 2 && c >= 2 && r < n + 2 && c < n + 2 && grid[r - 2][c - 2]);
+  text.forEach((line, r) => assert.equal(line, Array.from({ length: n + 4 }, (_, c) => (light(r, c) ? "\u2588\u2588" : "  ")).join(""), `row ${r - 2}`));
+  assert.throws(() => qrText(Buffer.from("not a png")), /not a PNG/);
+});
+
+test("status reports how the last invite ended", () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), "ppa-data-"));
+  const log = path.join(data, "invite.log");
+  fs.writeFileSync(log, "Pairing QR written to x\nError: pairing failed (the link is gone). Treat it as possible interference: this invite is void.\n");
+  assert.match(cli(["status"], { PPA_DATA: data }).stdout, /paired: no: pairing failed \(the link is gone\)/);
+  fs.appendFileSync(log, 'paired with "Passport", QID abcdefgh 12345678\n');
+  assert.match(cli(["status"], { PPA_DATA: data }).stdout, /paired: yes, with "Passport" \(QID abcdefgh 12345678\)/);
+  assert.ok(fs.existsSync(path.join(data, "paired")));
 });
 
 test("data folder is the same for the CLI and MCP, and can be overridden", () => {

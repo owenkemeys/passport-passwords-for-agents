@@ -14,6 +14,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
+import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -35,7 +36,8 @@ export function dataDir(env = process.env) {
 const files = () => {
   const d = dataDir();
   return { d, bridge: path.join(d, "passwords-ql-bridge"), state: path.join(d, "bridge.state"),
-    paired: path.join(d, "paired"), qr: path.join(d, "pairing-qr.png"), ext: path.join(d, "extension"),
+    paired: path.join(d, "paired"), qr: path.join(d, "pairing-qr.png"),
+    inviteLog: path.join(d, "invite.log"), invitePid: path.join(d, "invite.pid"), ext: path.join(d, "extension"),
     profile: path.join(d, "chrome-profile") };
 };
 
@@ -84,7 +86,7 @@ async function status() {
   } catch (e) { lines.push(`tailscale: ${e.message}`); }
   lines.push(`bridge: ${fs.existsSync(f.bridge) ? "installed" : "not installed (run install)"}`);
   lines.push(`identity: ${fs.existsSync(f.state) ? "created" : "not created (run init)"}`);
-  lines.push(`paired: ${fs.existsSync(f.paired) ? fs.readFileSync(f.paired, "utf8").trim() : "no (run invite with the user at the Prime)"}`);
+  lines.push(`paired: ${pairing(f)}`);
   return lines.join("\n");
 }
 
@@ -188,23 +190,128 @@ function needPrimeOk(opts) {
   if (!opts.confirmedAtPrime) throw new Error("this step makes the Prime show a prompt. Ask the user to stand at the Prime, then pass --confirmed-at-prime");
 }
 
-// Pairing: the bridge writes a QR image; the user scans it with the Prime. Times out on its own.
-function invite(device, opts) {
+// ---- pairing ------------------------------------------------------------------------------------
+//
+// The invite QR holds `QL:U:` + hex(version, this bridge's QID, 16 random bytes). The random bytes
+// are a one-time pre-shared key for the pairing handshake: the bridge forgets them when the invite
+// ends (paired, failed or 10 minutes), and the Prime only completes the handshake with the holder of
+// the private key behind that QID, which never leaves bridge.state. So the code is safe to show in
+// chat and logs. It is printed as text so that any agent, harness or frontend can show it.
+
+// Reads the 8-bit greyscale PNG the bridge writes.
+export function readGrayPng(buf) {
+  if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error("not a PNG");
+  let pos = 8, width, height, idat = [];
+  while (pos < buf.length) {
+    const len = buf.readUInt32BE(pos), type = buf.toString("latin1", pos + 4, pos + 8), body = buf.subarray(pos + 8, pos + 8 + len);
+    if (type === "IHDR") {
+      width = body.readUInt32BE(0); height = body.readUInt32BE(4);
+      if (body[8] !== 8 || body[9] !== 0 || body[12] !== 0) throw new Error("expected an 8-bit greyscale, non-interlaced PNG");
+    } else if (type === "IDAT") idat.push(body);
+    pos += 12 + len;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(idat)), px = Buffer.alloc(width * height);
+  for (let y = 0; y < height; y++) {
+    const f = raw[y * (width + 1)], row = raw.subarray(y * (width + 1) + 1, (y + 1) * (width + 1));
+    for (let x = 0; x < width; x++) {
+      const a = x ? px[y * width + x - 1] : 0, b = y ? px[(y - 1) * width + x] : 0, c = x && y ? px[(y - 1) * width + x - 1] : 0;
+      const pa = Math.abs(b - c), pb = Math.abs(a - c), pc = Math.abs(a + b - 2 * c);
+      const pred = [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][f];
+      if (pred === undefined) throw new Error(`bad PNG filter ${f}`);
+      px[y * width + x] = (row[x] + pred) & 255;
+    }
+  }
+  return { width, height, px };
+}
+
+// Renders the bridge's QR image as text: one line per module row, two full blocks per module, so
+// the code survives the taller line heights of chat code blocks. Light modules are the blocks, so it
+// is right on a dark screen and inverted on a light one; the Prime's scanner reads both.
+export function qrText(png) {
+  const { width, height, px } = readGrayPng(png);
+  let q = 0; // the image has a 4-module quiet zone, so the first dark pixel on the diagonal is 4 modules in
+  while (q < width && px[q * width + q] >= 128) q++;
+  const m = q / 4, n = width / m - 8;
+  if (!Number.isInteger(m) || !Number.isInteger(n) || width !== height || n < 21) throw new Error("that image is not a QR code from the bridge");
+  const dark = (r, c) => r >= 0 && c >= 0 && r < n && c < n && px[((r + 4) * m + (m >> 1)) * width + (c + 4) * m + (m >> 1)] < 128;
+  const Q = 2, rows = [];
+  for (let r = -Q; r < n + Q; r++) {
+    let line = "";
+    for (let c = -Q; c < n + Q; c++) line += dark(r, c) ? "  " : "\u2588\u2588";
+    rows.push(line);
+  }
+  return rows.join("\n");
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// The pid of a running invite started by this script, or null.
+function invitePid(f) {
+  const pid = Number(fs.existsSync(f.invitePid) && fs.readFileSync(f.invitePid, "utf8"));
+  if (!pid) return null;
+  try {
+    const cmd = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
+    return cmd[0] === f.bridge && cmd.includes("invite") ? pid : null;
+  } catch { return null; }
+}
+
+function stopInvite(f) {
+  const pid = invitePid(f);
+  if (pid) process.kill(pid, "SIGTERM");
+  fs.rmSync(f.qr, { force: true });
+  fs.rmSync(f.invitePid, { force: true });
+  return pid;
+}
+
+function pairing(f) {
+  if (fs.existsSync(f.paired)) return fs.readFileSync(f.paired, "utf8").trim();
+  if (!fs.existsSync(f.inviteLog)) return "no (run invite with the user at the Prime)";
+  const log = fs.readFileSync(f.inviteLog, "utf8");
+  const m = /paired with "([^"]*)", QID (.+)/.exec(log);
+  if (m) {
+    const line = `yes, with "${m[1]}" (QID ${m[2].trim()}) on ${new Date().toISOString()}`;
+    fs.writeFileSync(f.paired, line + "\n");
+    return line;
+  }
+  if (invitePid(f)) return "not yet: the pairing code is up, waiting for the Prime to scan it";
+  const lines = log.trim().split("\n"), err = lines.find((l) => l.startsWith("Error: "));
+  const why = err ? [err.slice(7), lines.at(-1).trim()].filter((l, i, a) => a.indexOf(l) === i).join(": ") : "the last invite ended without pairing";
+  return `no: ${why}. Run invite again for a new code.`;
+}
+
+// Starts the bridge's invite in the background, prints the QR as text, and returns at once, so it
+// works in harnesses that only show a command's output when it ends. `status` reports the result.
+async function invite(device, opts) {
   needPrimeOk(opts);
   const f = files();
   needBridge(f);
   if (!fs.existsSync(f.state)) throw new Error("no identity yet: run init first");
-  return new Promise((resolve, reject) => {
-    const p = spawn(f.bridge, ["--state", f.state, "--connect", `${address(device)}:${PORT}`, "invite", "--qr-png", f.qr], { stdio: ["ignore", "pipe", "inherit"] });
-    let out = "";
-    p.stdout.on("data", (b) => { out += b; process.stdout.write(b); });
-    p.on("close", (code) => {
-      if (code !== 0) return reject(new Error(`invite failed (exit ${code})`));
-      const m = /paired with "([^"]*)"/.exec(out);
-      fs.writeFileSync(f.paired, `yes, with ${m ? m[1] : "a Passport"} on ${new Date().toISOString()}\n`);
-      resolve("paired");
-    });
-  });
+  const host = address(device);
+  stopInvite(f); // one code at a time; an older one is void
+  fs.rmSync(f.paired, { force: true });
+  const log = fs.openSync(f.inviteLog, "w", 0o600);
+  const p = spawn(f.bridge, ["--state", f.state, "--connect", `${host}:${PORT}`, "invite", "--qr-png", f.qr],
+    { detached: true, stdio: ["ignore", log, log] });
+  fs.closeSync(log);
+  fs.writeFileSync(f.invitePid, String(p.pid));
+  p.unref();
+  const read = () => fs.readFileSync(f.inviteLog, "utf8");
+  for (let t = 0; !/Pairing QR written/.test(read()); t++) {
+    if (p.exitCode !== null) throw new Error(`invite failed:\n${read().trim()}`);
+    if (t > 300) { stopInvite(f); throw new Error(`no pairing code after 60 s:\n${read().trim()}`); }
+    await sleep(200);
+  }
+  const me = /This computer is .*/.exec(read());
+  return [
+    "Show the user this pairing code exactly as it is, in a code block:",
+    "",
+    qrText(fs.readFileSync(f.qr)),
+    "",
+    `On the Prime: Settings > Quantum Link > Connect new peer > Scan a code, and point it at the code above.`,
+    `It is single use and lapses after 10 minutes or one failed try. ${me ? me[0] : ""}`,
+    `The same code as an image: ${f.qr} (deleted when the invite ends).`,
+    "Then run status: it says when the Prime has paired.",
+  ].join("\n");
 }
 
 // Runs in the foreground until stopped. Connects to the Prime at once (the Prime asks to allow it).
@@ -212,6 +319,7 @@ function serve(device, opts) {
   needPrimeOk(opts);
   const f = files();
   needBridge(f);
+  stopInvite(f); // it would hold the helper's connection
   const origin = `chrome-extension://${unpackedExtensionId(f.ext)}`;
   const p = spawn(f.bridge, ["--state", f.state, "--connect", `${address(device)}:${PORT}`, "serve", "--listen", BRIDGE_WS, "--allowed-origin", origin], { stdio: "inherit" });
   return new Promise((resolve, reject) => p.on("close", (code) => (code === 0 ? resolve("bridge stopped") : reject(new Error(`bridge exited ${code}`)))));
@@ -292,7 +400,8 @@ const USAGE = `usage: ppa.mjs <command>
   check DEVICE                   is the helper's port reachable (no Prime prompt)
   dial-test DEVICE               echo through the helper in test mode (no Prime prompt)
   browser                        start Chromium with the extension, for an agent on a server
-  invite DEVICE --confirmed-at-prime   pair: shows a QR the user scans with the Prime (PROMPTS THE PRIME)
+  invite DEVICE --confirmed-at-prime   pair: prints a QR code the user scans with the Prime, then returns;
+                                       status shows when it paired (PROMPTS THE PRIME)
   serve DEVICE --confirmed-at-prime    run the bridge for the extension (PROMPTS THE PRIME)
   mcp                            serve the prompt-free steps as MCP tools on stdio`;
 

@@ -41,15 +41,22 @@ are also MCP tools named `foundation_prime_*`.
    (chrome://extensions, Developer mode, Load unpacked). On a server without one, run `browser`.
    In the extension's options page, turn on Developer mode, then Simulator mode.
 8. Pair, with the user at the Prime: have them start the helper for real (`helper-command <target>`
-   without `--test`, or just re-run the last line of it without `-Test`), then
-   `invite <device> --confirmed-at-prime`. Show the user the QR image it writes. On the Prime:
-   Settings > Quantum Link > Connect new peer > Scan a code, then accept.
+   without `--test`, or just re-run the last line of it without `-Test`), then run
+   `invite <device> --confirmed-at-prime`. It returns at once with a pairing code drawn as text.
+   Put that text in your reply exactly as printed, inside a code block, with nothing else on its
+   lines. Then tell the user: on the Prime, Settings > Quantum Link > Connect new peer > Scan a code,
+   and point it at the code on their screen. If their screen shows images, you can show the image
+   file it names instead. Run `status` until it says `paired: yes`, or tells you why not.
+   The code is safe to show in chat and logs: it is single use, lapses after 10 minutes or one
+   failed try, and is useless without this computer's key, which never leaves the bridge. If it
+   lapsed or failed, just run `invite` again. After pairing, the Prime lists this computer by the
+   name you gave `init`; the user should check that name before allowing it.
 
 ## Fill
 
 1. Ask the user to be at the Prime, with the helper window open and the Passwords app open on the Prime.
-2. Start `serve <device> --confirmed-at-prime` in the background. The Prime asks to allow this
-   computer the first time.
+2. Start `serve <device> --confirmed-at-prime` in the background. It ends any pairing code still up.
+   The Prime asks to allow this computer the first time.
 3. In the browser, open the login page and click **Fill with Passport** on the login field.
    The Prime shows the site; the user checks it and taps Release. The button changes to **Filled**.
 4. When done, stop `serve`. The user closes the helper window; it removes the Tailscale forward.
@@ -59,4 +66,6 @@ are also MCP tools named `foundation_prime_*`.
 - `check` fails: the helper window is closed, or Tailscale isn't running on the user's computer.
 - `dial-test` fails but `check` works: the helper was started without test mode, or another program has the port.
 - Fill hangs on "Approve on Passport...": the Passwords app isn't open on the Prime.
+- The Prime won't read the pairing code: make sure the code block isn't wrapping lines (widen the
+  window or zoom out), or show the image file `invite` named.
 - No build for this platform: Linux x86_64/aarch64 servers and Windows/Linux user computers only for now.
