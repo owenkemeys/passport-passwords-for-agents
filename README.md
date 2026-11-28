@@ -39,6 +39,7 @@ manifest from it; `node tools/build.mjs --check` (run by the tests) fails if one
 
 ## Develop
 
-`node --test` runs the tests. `node tools/release-manifest.mjs <folder>` rewrites `releases.json`
+`node --test` runs the tests. `test/windows-launch-under-pwsh.sh` runs the Windows launch lines under pwsh
+on Linux, from a path with spaces, against the released helper scripts. `node tools/release-manifest.mjs <folder>` rewrites `releases.json`
 from a folder of release files. `extension/` is a copy of the Passwords extension from
 BitcoinQnA/passport-passwords at the commit in `extension/SOURCE_COMMIT`.
