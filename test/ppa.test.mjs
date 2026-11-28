@@ -4,12 +4,15 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import zlib from "node:zlib";
 import { dataDir, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
 
 const ppa = path.resolve("skills/passport-passwords/scripts/ppa.mjs");
 const releases = JSON.parse(fs.readFileSync("releases.json", "utf8"));
+const tmps = [];
+const tmp = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); tmps.push(d); return d; };
+after(() => tmps.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
 const cli = (args, env = {}) => spawnSync("node", [ppa, ...args], { encoding: "utf8", env: { ...process.env, ...env } });
 
 test("the slug comes from the one display name", () => {
@@ -26,7 +29,7 @@ test("every generated manifest is current and carries the name", () => {
 });
 
 test("renaming in plugin.config.json reaches every manifest", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ppa-rename-"));
+  const dir = tmp("ppa-rename-");
   fs.cpSync(".", dir, { recursive: true, filter: (p) => !p.includes(".git") });
   const cfgPath = path.join(dir, "plugin.config.json");
   const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
@@ -71,7 +74,7 @@ test("helper commands pin every file to its release checksum", () => {
 });
 
 test("Prime-prompting steps refuse without confirmation, and always under PPA_BLOCK_PRIME", () => {
-  const data = fs.mkdtempSync(path.join(os.tmpdir(), "ppa-data-"));
+  const data = tmp("ppa-data-");
   for (const cmd of ["invite", "serve"]) {
     let r = cli([cmd, "laptop"], { PPA_DATA: data });
     assert.notEqual(r.status, 0); assert.match(r.stderr, /--confirmed-at-prime/);
@@ -112,7 +115,7 @@ test("the pairing QR is printed as text, module for module", () => {
 });
 
 test("status reports how the last invite ended", () => {
-  const data = fs.mkdtempSync(path.join(os.tmpdir(), "ppa-data-"));
+  const data = tmp("ppa-data-");
   const log = path.join(data, "invite.log");
   fs.writeFileSync(log, "Pairing QR written to x\nError: pairing failed (the link is gone). Treat it as possible interference: this invite is void.\n");
   assert.match(cli(["status"], { PPA_DATA: data }).stdout, /paired: no: pairing failed \(the link is gone\)/);
