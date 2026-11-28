@@ -165,7 +165,7 @@ export function helperCommand(target, test) {
       // Hidden window, output in a log. Start-Process joins ArgumentList without quoting, so the
       // paths carry their own quotes to survive spaces.
       `Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"\`"$h\\run-helper.ps1\`"",'-LogFile',"\`"$h\\helper.log\`""${test ? ",'-Test'" : ""}`,
-      `"The helper is running in the background${test ? " in test mode (it stops by itself after the test)" : ""}. Log: $h\\helper.log. To stop it: Stop-Process -Name ql-usb-relay"`,
+      `"The helper is running in the background${test ? " in test mode (it stops by itself after the test)" : ""}. Logs: $h\\helper.log and $h\\ql-usb-relay.log. To stop it: Stop-Process -Name ql-usb-relay"`,
     ].join("\n");
   }
   const m = /^linux-(x86_64|aarch64)$/.exec(target);

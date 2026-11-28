@@ -41,13 +41,13 @@ launch() { # the plugin's launch lines, powershell -> pwsh
   for _ in $(seq 40); do (: > /dev/tcp/127.0.0.1/19876) 2>/dev/null && return; sleep 0.25; done
   echo "FAIL: helper did not start"; cat "$W/launch.out"; exit 1
 }
-fail() { echo "FAIL: $*"; cat "$H/helper.log" 2>/dev/null; exit 1; }
+fail() { echo "FAIL: $*"; cat "$H/helper.log" "$H/ql-usb-relay.log" 2>/dev/null; exit 1; }
 
 launch --test
 node "$ppa" dial-test laptop | grep -q "dial-test ok" || fail "dial-test"
 for _ in $(seq 40); do pgrep -f "$H/ql-usb-relay" >/dev/null || break; sleep 0.25; done
 pgrep -f "$H/ql-usb-relay" >/dev/null && fail "test helper did not stop by itself"
-grep -q "dial-test ok" "$H/helper.log" || fail "log has no dial-test"
+grep -q "dial-test ok" "$H/ql-usb-relay.log" || fail "helper log has no dial-test"
 grep -q "Removed the tailnet forward" "$H/helper.log" || fail "forward not removed after the test"
 echo "ok: test mode under a path with spaces: started, echoed, stopped by itself, logged, forward removed"
 

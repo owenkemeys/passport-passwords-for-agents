@@ -36,7 +36,8 @@ are also MCP tools named `foundation_prime_*`.
 5. `helper-command <windows|linux-x86_64|linux-aarch64> --test`. Give the output to the user to paste on
    that computer (or run it there yourself if you have a tool for that computer). It downloads and
    checks the helper, installs it in their user folder, and starts it in test mode (no USB, no
-   Prime prompt). On Windows it runs hidden and logs to `%LOCALAPPDATA%\Foundation\PrimeHelper\helper.log`.
+   Prime prompt). On Windows it runs hidden and logs to `helper.log` and `ql-usb-relay.log` in
+   `%LOCALAPPDATA%\Foundation\PrimeHelper`.
 6. `check <device>` then `dial-test <device>`. Expect `dial-test ok`. The test helper then stops by itself.
 7. Browser. If you have your own browser with Chrome extensions, load `<plugin>/extension` unpacked
    (chrome://extensions, Developer mode, Load unpacked). On a server without one, run `browser`.
