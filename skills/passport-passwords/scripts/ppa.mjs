@@ -511,6 +511,9 @@ async function stop() {
   const out = [];
   const pid = stopBridge(f);
   out.push(pid ? `stopped the bridge (pid ${pid})` : "the bridge was not running");
+  // A pairing code that is still up keeps its own bridge holding the Prime's USB link through the helper.
+  const ipid = stopInvite(f);
+  if (ipid) out.push(`stopped the pairing invite (pid ${ipid})`);
   const bpid = browserPid(f);
   if (bpid) {
     process.kill(bpid, "SIGTERM");
