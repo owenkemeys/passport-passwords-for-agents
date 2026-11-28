@@ -18,6 +18,7 @@
   ],
   "displayName": "Passport Passwords for Agents",
   "category": "integrations",
+  "logo": "extension/icons/icon-128.png",
   "skills": "./skills/",
   "mcpServers": "./cursor-mcp.json"
 }

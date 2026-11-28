@@ -34,7 +34,7 @@ const out = {
     plugins: [{ name, source: { source: "local", path: "./" }, policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" }, category: "Productivity" }] },
   // Cursor marketplace (Grok Bot): same layout as the installed cursor-public plugins
   ".cursor-plugin/plugin.json": { ...meta, displayName: c.displayName, category: "integrations",
-    skills: "./skills/", mcpServers: "./cursor-mcp.json" },
+    logo: "extension/icons/icon-128.png", skills: "./skills/", mcpServers: "./cursor-mcp.json" },
   "cursor-mcp.json": { mcpServers: { [name]: server("${CURSOR_PLUGIN_ROOT}") } },
 };
 
