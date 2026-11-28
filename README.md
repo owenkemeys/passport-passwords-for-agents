@@ -16,6 +16,12 @@ Passport Prime --USB-- ql-usb-relay (your computer; no keys; listens on 127.0.0.
 agent's computer: passwords-ql-bridge (holds the pairing key) <-- Chromium + Passwords extension
 ```
 
+To pair, the bridge asks the helper to open the pairing code in a browser page on your computer, so
+you scan it with the Prime from that screen, whatever app you talk to the agent in. The helper only
+shows well-formed QuantumLink invite codes, and only devices that can reach its port can ask. Limit
+that port to the agent's computer (a Tailscale ACL or firewall rule) if other devices share your
+tailnet.
+
 ## What it downloads and runs
 
 - On the agent's computer: `passwords-ql-bridge` for Linux x86_64 or aarch64, from the GitHub release

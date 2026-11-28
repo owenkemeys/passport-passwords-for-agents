@@ -108,9 +108,16 @@ test("the pairing QR is printed as text, module for module", () => {
   // finder-like corner so the top-left module is dark, the rest a fixed pattern
   const grid = Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, c) => (r < 7 && c < 7) ? (r % 6 === 0 || c % 6 === 0 || (r > 1 && r < 5 && c > 1 && c < 5)) : (r * 7 + c * 3) % 5 < 2));
   const text = qrText(qrPng(grid, 7)).split("\n");
-  assert.equal(text.length, n + 4);
-  const light = (r, c) => !(r >= 2 && c >= 2 && r < n + 2 && c < n + 2 && grid[r - 2][c - 2]);
-  text.forEach((line, r) => assert.equal(line, Array.from({ length: n + 4 }, (_, c) => (light(r, c) ? "\u2588\u2588" : "  ")).join(""), `row ${r - 2}`));
+  assert.equal(text.length, Math.ceil((n + 4) / 2));
+  for (const line of text) assert.equal([...line].length, n + 4); // one column per module
+  const light = (r, c) => r < n + 4 && !(r >= 2 && c >= 2 && r < n + 2 && c < n + 2 && grid[r - 2][c - 2]);
+  for (let r = 0; r < n + 4; r++) {
+    for (let c = 0; c < n + 4; c++) {
+      const ch = [...text[r >> 1]][c];
+      const lit = r % 2 ? "\u2588\u2584".includes(ch) : "\u2588\u2580".includes(ch);
+      assert.equal(lit, light(r, c), `module ${r - 2},${c - 2}`);
+    }
+  }
   assert.throws(() => qrText(Buffer.from("not a png")), /not a PNG/);
 });
 

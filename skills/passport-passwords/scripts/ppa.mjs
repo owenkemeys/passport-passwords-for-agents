@@ -226,9 +226,11 @@ export function readGrayPng(buf) {
   return { width, height, px };
 }
 
-// Renders the bridge's QR image as text: one line per module row, two full blocks per module, so
-// the code survives the taller line heights of chat code blocks. Light modules are the blocks, so it
-// is right on a dark screen and inverted on a light one; the Prime's scanner reads both.
+// Renders the bridge's QR image as text, the last resort when neither the helper's page nor an image
+// can be shown: half blocks, one column per module (33 columns for the bridge's code). It scans in
+// terminals (line height about 1.2) but usually not in chat bubbles, whose taller lines split the
+// rows. Light modules are the glyphs: right on a dark screen, inverted on a light one, and the
+// Prime's scanner reads both.
 export function qrText(png) {
   const { width, height, px } = readGrayPng(png);
   let q = 0; // the image has a 4-module quiet zone, so the first dark pixel on the diagonal is 4 modules in
@@ -237,9 +239,12 @@ export function qrText(png) {
   if (!Number.isInteger(m) || !Number.isInteger(n) || width !== height || n < 21) throw new Error("that image is not a QR code from the bridge");
   const dark = (r, c) => r >= 0 && c >= 0 && r < n && c < n && px[((r + 4) * m + (m >> 1)) * width + (c + 4) * m + (m >> 1)] < 128;
   const Q = 2, rows = [];
-  for (let r = -Q; r < n + Q; r++) {
+  for (let r = -Q; r < n + Q; r += 2) {
     let line = "";
-    for (let c = -Q; c < n + Q; c++) line += dark(r, c) ? "  " : "\u2588\u2588";
+    for (let c = -Q; c < n + Q; c++) {
+      const top = !dark(r, c), bottom = r + 1 < n + Q && !dark(r + 1, c);
+      line += top && bottom ? "\u2588" : top ? "\u2580" : bottom ? "\u2584" : " ";
+    }
     rows.push(line);
   }
   return rows.join("\n");
@@ -305,14 +310,16 @@ async function invite(device, opts) {
   }
   const me = /This computer is .*/.exec(read());
   return [
-    "Show the user this pairing code exactly as it is, in a code block:",
+    `The helper on ${device} has been asked to open the code in a browser there, on the screen next to the Prime.`,
+    "Tell the user: on the Prime, Settings > Quantum Link > Connect new peer > Scan a code, and scan the",
+    `code on that page. Check that the QID on the page matches this computer's: ${me ? me[0].replace(/^This computer is /, "") : "see invite.log"}.`,
+    "It works once and lapses after 10 minutes or one failed try. Then run status: it says when the Prime has paired.",
+    "",
+    `If no page opened there: show the user the image ${f.qr} if you can show or attach images`,
+    "(it is deleted when the invite ends). Only if you can't, show this text in a code block. It scans in",
+    "terminals but often not in chat bubbles:",
     "",
     qrText(fs.readFileSync(f.qr)),
-    "",
-    `On the Prime: Settings > Quantum Link > Connect new peer > Scan a code, and point it at the code above.`,
-    `It is single use and lapses after 10 minutes or one failed try. ${me ? me[0] : ""}`,
-    `The same code as an image: ${f.qr} (deleted when the invite ends).`,
-    "Then run status: it says when the Prime has paired.",
   ].join("\n");
 }
 

@@ -43,12 +43,15 @@ are also MCP tools named `foundation_prime_*`.
    (chrome://extensions, Developer mode, Load unpacked). On a server without one, run `browser`.
    In the extension's options page, turn on Developer mode, then Simulator mode.
 8. Pair, with the user at the Prime: have them start the helper for real (`helper-command <target>`
-   without `--test`, or just re-run the last line of it without `-Test`), then run
-   `invite <device> --confirmed-at-prime`. It returns at once with a pairing code drawn as text.
-   Put that text in your reply exactly as printed, inside a code block, with nothing else on its
-   lines. Then tell the user: on the Prime, Settings > Quantum Link > Connect new peer > Scan a code,
-   and point it at the code on their screen. If their screen shows images, you can show the image
-   file it names instead. Run `status` until it says `paired: yes`, or tells you why not.
+   without `--test`, or just re-run its last lines without `-Test`), then run
+   `invite <device> --confirmed-at-prime`. It returns at once. The helper opens the code in a browser
+   page on the user's computer, next to the Prime, so it never has to survive your chat window.
+   Tell the user: on the Prime, Settings > Quantum Link > Connect new peer > Scan a code, and scan
+   the code on that page. The page shows the QID of the computer it pairs with; it should match the
+   QID `invite` printed. Run `status` until it says `paired: yes`, or tells you why not.
+   If no page opened (no desktop session on that computer, or an old helper): show the image file
+   `invite` names, if you can show or attach images. Only as a last resort, paste the text code it
+   prints, in a code block: it scans in terminals but often not in chat bubbles.
    The code is safe to show in chat and logs: it is single use, lapses after 10 minutes or one
    failed try, and is useless without this computer's key, which never leaves the bridge. If it
    lapsed or failed, just run `invite` again. After pairing, the Prime lists this computer by the
@@ -70,7 +73,8 @@ are also MCP tools named `foundation_prime_*`.
   on the user's computer.
 - `dial-test` fails but `check` works: the helper was started without test mode, or another program has the port.
 - Fill hangs on "Approve on Passport...": the Passwords app isn't open on the Prime.
-- The Prime won't read the pairing code: make sure the code block isn't wrapping lines (widen the
-  window or zoom out), or show the image file `invite` named.
+- No page opened on the user's computer: the helper is older than release v0.2.0 (re-run
+  `helper-command`), or it runs without a desktop session. Show the image, or the text code.
+- The Prime won't read a text code: chat bubbles space lines too far apart. Show the image instead.
 - No build for this platform: Linux x86_64/aarch64 servers and Windows/Linux user computers only for
   now. A Mac can't be the user's computer yet: say so plainly rather than trying to build the helper.
