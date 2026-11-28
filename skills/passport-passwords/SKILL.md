@@ -61,8 +61,9 @@ are also MCP tools named `foundation_prime_*`.
 
 Do every step that needs no Prime first, so the user waits only for the Prime itself.
 
-1. Before asking the user: `browser`, then `open <login URL>`. `open` loads the page and checks it
-   has the **Fill with Passport** button. Neither touches the Prime. Run `check <device>` too.
+1. Before asking the user: `status` (if it says to run `install`, do: a plugin update can pin a
+   newer bridge), `check <device>`, `browser`, then `open <login URL>`. `open` loads the page and
+   checks it has the **Fill with Passport** button. None of these touches the Prime.
 2. Ask the user to be at the Prime, unlocked, with the helper running and **the Passwords app open
    on the Prime**. Tell them they will tap **Release** for this site, and that the prompt times out.
 3. When they say they're there, run, in one go:

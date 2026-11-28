@@ -87,7 +87,7 @@ async function status() {
     const s = tailscaleStatus();
     lines.push(`tailscale: ${s.BackendState}, this computer is ${s.Self.DNSName.replace(/\.$/, "")}`);
   } catch (e) { lines.push(`tailscale: ${e.message}`); }
-  lines.push(`bridge: ${fs.existsSync(f.bridge) ? "installed" : "not installed (run install)"}`);
+  lines.push(`bridge: ${bridgeInstalled(f)}`);
   lines.push(`identity: ${fs.existsSync(f.state) ? "created" : "not created (run init)"}`);
   lines.push(`paired: ${pairing(f)}`);
   lines.push(`bridge serving: ${bridgeState(f)}`);
@@ -184,6 +184,14 @@ export function helperCommand(target, test) {
     `bash "$d/install-helper.sh" --bin "$d/${bin}" --sha256 ${h(bin)}`,
     `~/.local/share/foundation-prime-helper/run-helper.sh${test ? " --test" : ""}`,
   ].join("\n");
+}
+
+function bridgeInstalled(f) {
+  if (!fs.existsSync(f.bridge)) return "not installed (run install)";
+  try { verify(platformAsset("passwords-ql-bridge"), fs.readFileSync(f.bridge)); } catch {
+    return `installed, but not the build ${config.release.tag} pins (an older one?): run install`;
+  }
+  return `installed (${config.release.tag}, sha256 ok)`;
 }
 
 // Check the pinned hash before every launch, not only at download.

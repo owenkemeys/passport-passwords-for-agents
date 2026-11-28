@@ -151,6 +151,13 @@ test("the browser command sets the extension up for the bridge, on loopback", ()
   assert.deepEqual(extensionSettings("127.0.0.1:9876"), { developerMode: true, transportKind: "ws", wsServerUrl: "ws://127.0.0.1:9876" });
 });
 
+test("status says when the installed bridge isn't the pinned build", () => {
+  const data = tmp("ppa-data-");
+  assert.match(cli(["status"], { PPA_DATA: data }).stdout, /bridge: not installed \(run install\)/);
+  fs.writeFileSync(path.join(data, "passwords-ql-bridge"), "an older build");
+  assert.match(cli(["status"], { PPA_DATA: data }).stdout, /bridge: installed, but not the build agents-helper-v\S+ pins .*run install/);
+});
+
 test("data folder is the same for the CLI and MCP, and can be overridden", () => {
   assert.equal(dataDir({ PPA_DATA: "/x" }), "/x");
   assert.equal(dataDir({ XDG_DATA_HOME: "/d" }), path.join("/d", slug));
