@@ -16,7 +16,14 @@ const USER = "alex@example.test", PASSWORD = "not-a-real-password-1234";
 
 http.createServer((req, res) => {
   res.writeHead(200, { "content-type": "text/html" });
-  res.end(`<!doctype html><title>Stand-in login</title><form action="/done" method="get">
+  // /done stands for the page after a sign-in: a heading and a status line, and a text area whose content
+  // the summary must never repeat. Anything else is the login page.
+  if (new URL(req.url, "http://x").pathname === "/done") {
+    res.end(`<!doctype html><title>Stand-in account</title><h1>Welcome back, Alex</h1><p>You are signed in.</p>
+      <textarea>textarea-content-must-not-appear</textarea><script>var hiddenScript = "script-text-must-not-appear";</script>`);
+    return;
+  }
+  res.end(`<!doctype html><title>Stand-in login</title><h1>Sign in</h1><form action="/done" method="get">
     <input type="email" name="user" autocomplete="username"><input type="password" name="pw" autocomplete="current-password">
     <button type="submit">Log in</button></form>`);
 }).listen(Number(pagePort), "127.0.0.1");

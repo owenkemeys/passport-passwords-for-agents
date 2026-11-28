@@ -31,8 +31,10 @@ own desktop browser, or in the user's browser, will **not** be filled: that brow
 the extension, and this plugin doesn't install it there. If you must use a browser of your own, you
 have to load `<plugin>/extension` into it unpacked and set it up for the bridge yourself, which is
 not a supported path. So open the login page with `open` and fill it with `fill`, then carry on
-from that page (`fill --submit` submits it; the page stays open in that Chromium, reachable over
-DevTools on 127.0.0.1:9222).
+from that page. `fill --submit` submits it and returns the page it ends on (address without its query,
+title, main heading, a few hundred characters of visible text, and whether a password field is
+still showing), never any field value. That is how you confirm the sign-in. `open` returns the title
+and heading of the page it opened. Don't confirm by looking at the browser yourself (see Rules).
 
 ## Calls that wait for the user
 
@@ -53,6 +55,10 @@ line there is no such cut-off (`serve` 90 s, `fill` 160 s).
   or Release prompt lapses after about 5 minutes).
   Those commands refuse to run without `--confirmed-at-prime` (MCP: `user_confirmed_at_prime: true`).
 - Never ask for a password, PIN, seed or key in chat. Never read, copy or print `bridge.state`.
+- Never reach into the plugin's Chromium except through the plugin's tools. That means no DevTools port
+  (9222), no CDP or websocket client, no `curl` to it, no screenshots, no page scripts, no reading the
+  page's text or fields yourself. Confirm outcomes from what `fill` and `open` return; if that is not
+  enough, tell the user what you could not confirm.
 - Never set up remote login on the user's computer (no SSH server, no Tailscale SSH, no RDP), no
   services or startup entries, no firewall changes. The helper runs only until stopped: on Windows
   in the background (stop: `Stop-Process -Name ql-usb-relay`), on Linux in a terminal (Ctrl+C).
@@ -72,7 +78,7 @@ line there is no such cut-off (`serve` 90 s, `fill` 160 s).
 6. `check <device>` then `dial-test <device>`. Expect `dial-test ok`. The test helper then stops by itself.
 7. `browser`. Starts Chromium with the Passwords extension (headless on a server) and sets the
    extension up for the bridge itself: nothing for the user to click. It reuses a browser it
-   already started. DevTools listens on 127.0.0.1:9222 only. It finds Chromium on PATH, or the one
+   already started. Its DevTools port (127.0.0.1:9222 only) is the plugin's own channel, not yours. It finds Chromium on PATH, or the one
    Playwright downloaded (`~/.cache/ms-playwright`), or `PPA_BROWSER=<path>`. If none exists it says
    so: install one (`npx playwright install chromium`). Branded Google Chrome can't be used.
 8. Pair, with the user at the Prime: have them start the helper for real (`helper-command <target>`

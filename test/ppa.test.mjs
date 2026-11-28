@@ -280,14 +280,15 @@ test("the MCP instructions carry the rules, the order, and where the password la
     /own separate Chromium/, /supported way for every agent, including Grok Bot/,
     /goes from the Prime into the login page inside that Chromium, and nowhere else/,
     /does not replace or change any browser/, /will NOT fill a page in your own desktop browser/,
-    /user_confirmed_at_prime: true/, /Passwords app open/, /about 5 minutes/, /Never read a filled password field back/,
+    /user_confirmed_at_prime: true/, /Passwords app open/, /about 5 minutes/, /Never read a filled password field back/, /Never reach into the plugin's Chromium except through the plugin's tools/, /no DevTools port \(9222\), CDP/, /whether a password field is still showing/,
     /Never ask for a password, PIN, seed or key in chat/, /about 40 s at most/, /call fill again with the same url/, /never clicks twice/, /bridge\.state/, /Rejected/, /Open Passwords on Prime/,
   ]) assert.match(text, re);
   // every tool the instructions name exists
   for (const n of text.match(/foundation_prime_\w+/g)) assert.ok(TOOLS.some((t) => t[0] === n), n);
   // and SKILL.md says the same about the browser
   const skill = fs.readFileSync("skills/passport-passwords/SKILL.md", "utf8");
-  for (const re of [/## Which browser the password lands in/, /supported path\s+for every agent, including Grok Bot/, /nowhere else/, /will \*\*not\*\* be filled/, /does not replace or change any browser/]) assert.match(skill, re);
+  for (const re of [/## Which browser the password lands in/, /supported path\s+for every agent, including Grok Bot/, /nowhere else/, /will \*\*not\*\* be filled/, /does not replace or change any browser/, /Never reach into the plugin's Chromium except through the plugin's tools/, /title, main heading/]) assert.match(skill, re);
+  for (const n of ["foundation_prime_fill", "foundation_prime_open", "foundation_prime_browser"]) assert.match(TOOLS.find((t) => t[0] === n)[1], /DevTools/, n);
   assert.ok(text.length < 4500, `instructions are ${text.length} characters`);
 });
 
