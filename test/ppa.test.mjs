@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import zlib from "node:zlib";
-import { INSTRUCTIONS, TOOLS, bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
+import { INSTRUCTIONS, TOOLS, findChromium, bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
 
 const ppa = path.resolve("skills/passport-passwords/scripts/ppa.mjs");
 const releases = JSON.parse(fs.readFileSync("releases.json", "utf8"));
@@ -240,6 +240,18 @@ test("the MCP instructions carry the rules, the order, and where the password la
   const skill = fs.readFileSync("skills/passport-passwords/SKILL.md", "utf8");
   for (const re of [/## Which browser the password lands in/, /supported path\s+for every agent, including Grok Bot/, /nowhere else/, /will \*\*not\*\* be filled/, /does not replace or change any browser/]) assert.match(skill, re);
   assert.ok(text.length < 4500, `instructions are ${text.length} characters`);
+});
+
+test("a Chromium is found from PPA_BROWSER or Playwright's download, newest first", () => {
+  const home = tmp("ppa-home-");
+  const exe = (v) => { const f = path.join(home, ".cache", "ms-playwright", `chromium-${v}`, "chrome-linux64", "chrome"); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, ""); return f; };
+  fs.mkdirSync(path.join(home, ".cache", "ms-playwright", "chromium_headless_shell-9999", "chrome-headless-shell-linux64"), { recursive: true });
+  const old = exe(900), newer = exe(1248);
+  const onPath = ["chromium", "chromium-browser", "google-chrome-for-testing", "chrome"].some((b) => spawnSync("which", [b]).status === 0);
+  if (!onPath) assert.equal(findChromium({}, home), newer);
+  assert.equal(findChromium({ PPA_BROWSER: old }, home), old);
+  assert.equal(findChromium({ PLAYWRIGHT_BROWSERS_PATH: path.join(home, "nowhere"), PPA_BROWSER: path.join(home, "missing") }, home), null);
+  if (!onPath) assert.equal(findChromium({}, tmp("ppa-empty-")), null);
 });
 
 test("no compiled files or secrets in the package", () => {

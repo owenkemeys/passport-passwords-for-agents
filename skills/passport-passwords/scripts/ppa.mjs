@@ -519,6 +519,30 @@ export function extensionSettings(bridgeWs = BRIDGE_WS) {
   return { developerMode: true, transportKind: "ws", wsServerUrl: `ws://${bridgeWs}` };
 }
 
+// A Chromium that honours --load-extension: PPA_BROWSER, one on PATH, or Playwright's own download
+// (which many agent boxes already have). Branded Google Chrome is skipped on purpose.
+export function findChromium(env = process.env, home = os.homedir()) {
+  if (env.PPA_BROWSER) return fs.existsSync(env.PPA_BROWSER) ? env.PPA_BROWSER : null;
+  const onPath = ["chromium", "chromium-browser", "google-chrome-for-testing", "chrome"].find((b) => run("which", [b]).ok);
+  if (onPath) return onPath;
+  const roots = [env.PLAYWRIGHT_BROWSERS_PATH, path.join(home, ".cache", "ms-playwright"), path.join(home, "Library", "Caches", "ms-playwright"),
+    env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, "ms-playwright")].filter(Boolean);
+  for (const root of roots) {
+    let dirs = [];
+    try { dirs = fs.readdirSync(root).filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1])); } catch { continue; }
+    for (const d of dirs) {
+      const sub = fs.readdirSync(path.join(root, d)).filter((x) => /^chrome-/.test(x));
+      for (const x of sub) {
+        for (const exe of ["chrome", "chrome.exe", "Chromium.app/Contents/MacOS/Chromium"]) {
+          const f = path.join(root, d, x, exe);
+          if (fs.existsSync(f)) return f;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 // Starts Chromium with the extension (or reuses the one already running) and sets the extension up
 // for the bridge. Safe to run any time: it never talks to the Prime.
 async function browser() {
@@ -529,8 +553,8 @@ async function browser() {
   if (!version) {
     fs.rmSync(f.ext, { recursive: true, force: true });
     fs.cpSync(path.join(ROOT, "extension"), f.ext, { recursive: true });
-    const bin = ["chromium", "chromium-browser", "google-chrome-for-testing", "chrome"].find((b) => run("which", [b]).ok);
-    if (!bin) throw new Error("no Chromium found. Branded Google Chrome ignores --load-extension; install Chromium or Chrome for Testing");
+    const bin = findChromium();
+    if (!bin) throw new Error("no Chromium found. Branded Google Chrome ignores --load-extension, so it can't be used. Install Chromium or Chrome for Testing (for example `npx playwright install chromium`), or set PPA_BROWSER to its path");
     const args = [`--user-data-dir=${f.profile}`, `--load-extension=${f.ext}`, `--disable-extensions-except=${f.ext}`,
       "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${DEVTOOLS_PORT}`, "--no-first-run", "--no-default-browser-check"];
     if (!process.env.DISPLAY && process.platform === "linux") args.push("--headless=new");

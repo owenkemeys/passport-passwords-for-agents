@@ -60,7 +60,9 @@ DevTools on 127.0.0.1:9222).
 6. `check <device>` then `dial-test <device>`. Expect `dial-test ok`. The test helper then stops by itself.
 7. `browser`. Starts Chromium with the Passwords extension (headless on a server) and sets the
    extension up for the bridge itself: nothing for the user to click. It reuses a browser it
-   already started. DevTools listens on 127.0.0.1:9222 only.
+   already started. DevTools listens on 127.0.0.1:9222 only. It finds Chromium on PATH, or the one
+   Playwright downloaded (`~/.cache/ms-playwright`), or `PPA_BROWSER=<path>`. If none exists it says
+   so: install one (`npx playwright install chromium`). Branded Google Chrome can't be used.
 8. Pair, with the user at the Prime: have them start the helper for real (`helper-command <target>`
    without `--test`, or just re-run its last lines without `-Test`), then run
    `invite <device> --confirmed-at-prime`. It returns at once. The helper opens the code in a browser
