@@ -81,7 +81,7 @@ line there is no such cut-off (`serve` 90 s, `fill` 160 s).
    page on the user's computer, next to the Prime, so it never has to survive your chat window.
    Tell the user: on the Prime, Settings > Quantum Link > Connect new peer > Scan a code, and scan
    the code on that page. The page shows the QID of the computer it pairs with; it should match the
-   QID `invite` printed. Run `status` until it says `paired: yes`, or tells you why not.
+   QID `invite` printed. Run `status` until it says `paired: recorded`, or tells you why not. That only means a pairing was made for this computer's current identity. `status` can't see the Prime: if the user later deletes this computer's peer there, `serve` fails (refused) and the answer is `invite` again.
    If no page opened (no desktop session on that computer, or an old helper): show the image file
    `invite` names, if you can show or attach images. Only as a last resort, paste the text code it
    prints, in a code block: it scans in terminals but often not in chat bubbles.

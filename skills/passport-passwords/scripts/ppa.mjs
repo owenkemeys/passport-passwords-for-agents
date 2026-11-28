@@ -38,7 +38,7 @@ export function dataDir(env = process.env) {
 const files = () => {
   const d = dataDir();
   return { d, bridge: path.join(d, "passwords-ql-bridge"), state: path.join(d, "bridge.state"),
-    paired: path.join(d, "paired"), qr: path.join(d, "pairing-qr.png"),
+    paired: path.join(d, "paired"), identityQid: path.join(d, "identity-qid"), qr: path.join(d, "pairing-qr.png"),
     inviteLog: path.join(d, "invite.log"), invitePid: path.join(d, "invite.pid"), ext: path.join(d, "extension"),
     serveLog: path.join(d, "serve.log"), servePid: path.join(d, "serve.pid"), browserPid: path.join(d, "browser.pid"),
     fillPending: path.join(d, "fill-pending.json"), profile: path.join(d, "chrome-profile") };
@@ -114,6 +114,11 @@ function init(name) {
   needBridge(f);
   const r = run(f.bridge, ["--state", f.state, "init", "--name", name || `${os.hostname()} agent`]);
   if (!r.ok) throw new Error(r.out);
+  // A new identity has no pairings yet, and pairing records are tied to the identity they were made for.
+  fs.rmSync(f.paired, { force: true });
+  const qid = /^QID (.+)$/m.exec(r.out);
+  if (qid) fs.writeFileSync(f.identityQid, qid[1].trim() + "\n");
+  else fs.rmSync(f.identityQid, { force: true });
   return r.out.trim();
 }
 
@@ -275,9 +280,22 @@ function invitePid(f) {
   } catch { return null; }
 }
 
+// Wakes a stale Tailscale path: a disco ping makes tailscaled look for a working route to the peer, which
+// plain connects to a stale path don't do quickly. Fire and forget.
+function tailscalePoke(host) {
+  if (!/^100\./.test(host)) return;
+  try {
+    const p = spawn("tailscale", ["ping", "-c", "4", "--timeout", "3s", host], { stdio: "ignore", detached: true });
+    p.on("error", () => {});
+    p.unref();
+  } catch { /* no tailscale CLI: the connects below still try */ }
+}
+
 // Can this computer open a TCP connection to the helper on the device? The bridge itself would wait on a
-// dead tailnet path with no timeout and no log, so ask first and say why when it fails.
-export function reach(device, host, limitMs = 12000, port = PORT) {
+// dead tailnet path with no timeout and no log, so ask first and say why when it fails. A path that went
+// stale (this computer was paused, the laptop slept) usually recovers within seconds once poked, so keep
+// trying with short attempts until the limit instead of giving up after one.
+export function reach(device, host, limitMs = 20000, port = PORT, poke = tailscalePoke) {
   const end = Date.now() + limitMs;
   const once = (ms) => new Promise((resolve) => {
     const sock = net.connect({ host, port, timeout: ms });
@@ -286,9 +304,15 @@ export function reach(device, host, limitMs = 12000, port = PORT) {
     sock.on("error", (e) => resolve(e.code || e.message));
   });
   return (async () => {
-    let why;
-    do { why = await once(Math.max(1000, Math.min(6000, end - Date.now()))); if (!why) return; if (Date.now() < end) await sleep(1000); } while (Date.now() < end);
-    throw new Error(`${device} (${host}:${port}) did not answer within ${Math.round(limitMs / 1000)} s (${why}). Nothing was started and nothing was shown on the Prime. Either the helper isn't running on ${device} (ask the user to start it: helper-command), ${device} is asleep or offline, or this computer's Tailscale path to it has gone stale (for example after this computer was paused): wait a minute and try again, or run check ${device}.`);
+    poke(host);
+    let why, tries = 0;
+    do {
+      tries++;
+      why = await once(Math.max(500, Math.min(3000, end - Date.now())));
+      if (!why) return;
+      if (Date.now() < end) await sleep(500);
+    } while (Date.now() < end);
+    throw new Error(`${device} (${host}:${port}) did not answer within ${Math.round(limitMs / 1000)} s, after ${tries} tries (${why}). Nothing was started and nothing was shown on the Prime. Either the helper isn't running on ${device} (ask the user to start it: helper-command), ${device} is asleep or offline, or this computer's Tailscale path to it has gone stale (for example after this computer was paused): wait a minute and try again, or run check ${device}.`);
   })();
 }
 
@@ -300,16 +324,37 @@ function stopInvite(f) {
   return pid;
 }
 
+const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
+const WHAT_STATUS_CANNOT_KNOW = "status only knows that a pairing was made, not that the Prime still lists this computer: if serve says it isn't paired or is refused, run invite again";
+
+// The pairing on record is tied to the identity (this computer's QID) it was made for, as the bridge printed
+// both in the invite log. It counts only for the identity this folder holds now.
+export function pairingStatus(f) {
+  const ours = fs.existsSync(f.identityQid) ? fs.readFileSync(f.identityQid, "utf8").trim() : null;
+  let rec = readJson(f.paired);
+  if (!rec?.ours) { // none yet, or a plain-text note from an older version that isn't tied to an identity
+    rec = null;
+    const log = fs.existsSync(f.inviteLog) ? fs.readFileSync(f.inviteLog, "utf8") : "";
+    const me = /This computer is "([^"]*)", QID (.+)/.exec(log);
+    const m = /paired with "([^"]*)", QID (.+)/.exec(log);
+    if (me && m) {
+      rec = { ours: me[2].trim(), oursName: me[1], peer: m[1], peerQid: m[2].trim(), at: new Date().toISOString() };
+      fs.writeFileSync(f.paired, JSON.stringify(rec) + "\n");
+    } else fs.rmSync(f.paired, { force: true });
+  }
+  if (rec) {
+    if (ours && rec.ours !== ours) {
+      return `no: the pairing on record (made ${rec.at}) was for an earlier identity (QID ${rec.ours}), not this computer's current one (QID ${ours}). Run invite to pair this one`;
+    }
+    return `recorded: this computer${rec.oursName ? ` ("${rec.oursName}"` : ""}${rec.oursName ? ", " : " ("}QID ${rec.ours}) was paired with "${rec.peer}" (QID ${rec.peerQid}) on ${rec.at}. ${WHAT_STATUS_CANNOT_KNOW}`;
+  }
+  return null;
+}
 function pairing(f) {
-  if (fs.existsSync(f.paired)) return fs.readFileSync(f.paired, "utf8").trim();
+  const known = pairingStatus(f);
+  if (known) return known;
   if (!fs.existsSync(f.inviteLog)) return "no (run invite with the user at the Prime)";
   const log = fs.readFileSync(f.inviteLog, "utf8");
-  const m = /paired with "([^"]*)", QID (.+)/.exec(log);
-  if (m) {
-    const line = `yes, with "${m[1]}" (QID ${m[2].trim()}) on ${new Date().toISOString()}`;
-    fs.writeFileSync(f.paired, line + "\n");
-    return line;
-  }
   if (invitePid(f)) return "not yet: the pairing code is up, waiting for the Prime to scan it";
   stopInvite(f); // the invite is over, however it ended: its code image goes too
   const err = log.trim().split("\n").find((l) => l.startsWith("Error: "));
@@ -441,7 +486,7 @@ async function serveStart(device, opts) {
       return { connected: true, message: `the bridge is serving on ws://${BRIDGE_WS} and connected to the Prime, with access to the Passwords app (${Date.now() - started} ms). Run fill next.` };
     }
     const unreached = /Passport not reached yet: (.*)/.exec(log);
-    if (unreached) { stopBridge(f); throw new Error(`the bridge could not reach the Prime: ${unreached[1]}. Check the helper with check ${device}, and that the Prime is plugged in and unlocked.`); }
+    if (unreached) { stopBridge(f); throw new Error(`the bridge could not reach the Prime: ${unreached[1]}. Check the helper with check ${device}, and that the Prime is plugged in and unlocked. If the user deleted this computer's peer on the Prime (or reset it), the pairing is gone: run invite again.`); }
     if (!asked && /asking Passport for access/.test(log)) asked = true;
     if (Date.now() - began > budget) {
       const waited = Math.round((Date.now() - began) / 1000);
@@ -746,7 +791,10 @@ async function fill(url, device, opts) {
         await sleep(1500);
         out.push(`submitted; the page is now ${await page.evaluate("location.origin + location.pathname")}`);
       }
-    } else if (failed) out.push(`the bridge says: ${failed.text.replace(/^request \S+ failed: /, "")}`);
+    } else if (failed) {
+      out.push(`the bridge says: ${failed.text.replace(/^request \S+ failed: /, "")}`);
+      if (/Passport refused/.test(failed.text)) out.push("If the user did not Deny this: the Prime may no longer list this computer (its peer deleted, or the Prime reset). Run invite again with the user at the Prime.");
+    }
     out.push(`timings: ${steps.join(", ")}${resumed ? " (clicked in the earlier call)" : `, clicked ${click - t0} ms`}`);
     if (first) out.push(`click to the first request leaving the bridge: ${first.at - click} ms`);
     if (release) out.push(`click to the release request leaving the bridge for the Prime: ${release.at - click} ms`);

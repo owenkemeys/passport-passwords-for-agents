@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import zlib from "node:zlib";
-import { INSTRUCTIONS, TOOLS, findChromium, gate, reach, bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
+import { INSTRUCTIONS, TOOLS, findChromium, gate, pairingStatus, reach, bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
 
 const ppa = path.resolve("skills/passport-passwords/scripts/ppa.mjs");
 const releases = JSON.parse(fs.readFileSync("releases.json", "utf8"));
@@ -128,9 +128,56 @@ test("status reports how the last invite ended", () => {
   const log = path.join(data, "invite.log");
   fs.writeFileSync(log, "Pairing QR written to x\nError: pairing failed (the link is gone). Treat it as possible interference: this invite is void.\n");
   assert.match(cli(["status"], { PPA_DATA: data }).stdout, /paired: no: pairing failed \(the link is gone\)/);
-  fs.appendFileSync(log, 'paired with "Passport", QID abcdefgh 12345678\n');
-  assert.match(cli(["status"], { PPA_DATA: data }).stdout, /paired: yes, with "Passport" \(QID abcdefgh 12345678\)/);
-  assert.ok(fs.existsSync(path.join(data, "paired")));
+  fs.appendFileSync(log, 'This computer is "Agent box", QID 11111111 22222222\npaired with "Passport", QID abcdefgh 12345678\n');
+  assert.match(cli(["status"], { PPA_DATA: data }).stdout, /paired: recorded: this computer \("Agent box", QID 11111111 22222222\) was paired with "Passport" \(QID abcdefgh 12345678\) on \d{4}-.*status only knows that a pairing was made, not that the Prime still lists this computer: if serve says it isn't paired or is refused, run invite again/);
+  assert.ok(JSON.parse(fs.readFileSync(path.join(data, "paired"), "utf8")).ours === "11111111 22222222");
+});
+
+test("a pairing counts only for the identity it was made for", () => {
+  const f = { paired: path.join(tmp("ppa-data-"), "paired") };
+  const d = path.dirname(f.paired);
+  Object.assign(f, { identityQid: path.join(d, "identity-qid"), inviteLog: path.join(d, "invite.log") });
+  const rec = { ours: "11111111 22222222", oursName: "Agent box", peer: "KeyOS", peerQid: "aaaaaaaa bbbbbbbb", at: "2026-11-28T20:47:00.000Z" };
+  fs.writeFileSync(f.paired, JSON.stringify(rec) + "\n");
+  // no identity note (an identity made before the note existed): the record stands, worded as only a record
+  assert.match(pairingStatus(f), /^recorded: .*paired with "KeyOS".*run invite again$/);
+  // the identity this folder holds is the one it was made for
+  fs.writeFileSync(f.identityQid, "11111111 22222222\n");
+  assert.match(pairingStatus(f), /^recorded: /);
+  // a different identity: not paired, and it says why
+  fs.writeFileSync(f.identityQid, "99999999 88888888\n");
+  assert.match(pairingStatus(f), /^no: the pairing on record \(made 2026-11-28T20:47:00.000Z\) was for an earlier identity \(QID 11111111 22222222\), not this computer's current one \(QID 99999999 88888888\)\. Run invite/);
+  // a plain-text note from an older version isn't tied to any identity: ignored, and removed
+  fs.rmSync(f.identityQid);
+  fs.writeFileSync(f.paired, 'yes, with "KeyOS" (QID aaaaaaaa bbbbbbbb) on 2026-11-28T19:41:05.687Z\n');
+  assert.equal(pairingStatus(f), null);
+  assert.ok(!fs.existsSync(f.paired));
+  // but a log of an invite that ended in pairing carries both QIDs, and rebuilds the record
+  fs.writeFileSync(f.inviteLog, 'This computer is "Agent box", QID 11111111 22222222\npaired with "KeyOS", QID aaaaaaaa bbbbbbbb\n');
+  assert.match(pairingStatus(f), /^recorded: this computer \("Agent box", QID 11111111 22222222\) was paired with "KeyOS"/);
+  fs.writeFileSync(f.identityQid, "99999999 88888888\n");
+  assert.match(pairingStatus(f), /^no: the pairing on record/);
+});
+
+test("serve says what a deleted peer looks like and what to do", () => {
+  const src = fs.readFileSync(ppa, "utf8");
+  assert.match(src, /If the user deleted this computer's peer on the Prime \(or reset it\), the pairing is gone: run invite again\./);
+});
+
+test("reach keeps trying within its limit, so a stale path that recovers once poked succeeds on the first call", async () => {
+  const probe = net.createServer();
+  await new Promise((r) => probe.listen(0, "127.0.0.1", r));
+  const { port } = probe.address();
+  await new Promise((r) => probe.close(r)); // closed: refused, like a path that isn't carrying traffic yet
+  let poked = [];
+  const server = net.createServer((c) => c.destroy());
+  setTimeout(() => server.listen(port, "127.0.0.1"), 2500); // the path comes back after a couple of seconds
+  const t = Date.now();
+  await reach("laptop", "127.0.0.1", 8000, port, (h) => poked.push(h));
+  assert.ok(Date.now() - t >= 2000 && Date.now() - t < 6000, `took ${Date.now() - t} ms`);
+  assert.deepEqual(poked, ["127.0.0.1"], "the path was poked once");
+  await new Promise((r) => server.close(r));
+  await assert.rejects(reach("laptop", "127.0.0.1", 1500, port, () => {}), /did not answer within 2 s, after [2-9] tries \(ECONNREFUSED\)/);
 });
 
 test("the bridge's log tells the agent where the link stands", () => {
@@ -260,10 +307,10 @@ test("a dead tailnet path is reported in seconds, with the reason, before anythi
   const server = net.createServer((c) => c.destroy());
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address();
-  await reach("laptop", "127.0.0.1", 3000, port); // answers: no error
+  await reach("laptop", "127.0.0.1", 3000, port, () => {}); // answers: no error
   await new Promise((r) => server.close(r));
   const t = Date.now();
-  await assert.rejects(reach("laptop", "127.0.0.1", 2500, port), /laptop \(127\.0\.0\.1:\d+\) did not answer within 3 s \(ECONNREFUSED\)\. Nothing was started and nothing was shown on the Prime\..*helper isn't running.*asleep or offline.*stale/);
+  await assert.rejects(reach("laptop", "127.0.0.1", 2500, port, () => {}), /laptop \(127\.0\.0\.1:\d+\) did not answer within 3 s, after \d+ tries \(ECONNREFUSED\)\. Nothing was started and nothing was shown on the Prime\..*helper isn't running.*asleep or offline.*stale/);
   assert.ok(Date.now() - t < 5000);
 });
 
