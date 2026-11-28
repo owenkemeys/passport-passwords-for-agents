@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import zlib from "node:zlib";
-import { dataDir, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
+import { bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
 
 const ppa = path.resolve("skills/passport-passwords/scripts/ppa.mjs");
 const releases = JSON.parse(fs.readFileSync("releases.json", "utf8"));
@@ -75,10 +75,10 @@ test("helper commands pin every file to its release checksum", () => {
 
 test("Prime-prompting steps refuse without confirmation, and always under PPA_BLOCK_PRIME", () => {
   const data = tmp("ppa-data-");
-  for (const cmd of ["invite", "serve"]) {
-    let r = cli([cmd, "laptop"], { PPA_DATA: data });
+  for (const args of [["invite", "laptop"], ["serve", "laptop"], ["fill", "https://example.com/login", "laptop"]]) {
+    let r = cli(args, { PPA_DATA: data });
     assert.notEqual(r.status, 0); assert.match(r.stderr, /--confirmed-at-prime/);
-    r = cli([cmd, "laptop", "--confirmed-at-prime"], { PPA_DATA: data, PPA_BLOCK_PRIME: "1" });
+    r = cli([...args, "--confirmed-at-prime"], { PPA_DATA: data, PPA_BLOCK_PRIME: "1" });
     assert.notEqual(r.status, 0); assert.match(r.stderr, /PPA_BLOCK_PRIME/);
   }
 });
@@ -129,6 +129,26 @@ test("status reports how the last invite ended", () => {
   fs.appendFileSync(log, 'paired with "Passport", QID abcdefgh 12345678\n');
   assert.match(cli(["status"], { PPA_DATA: data }).stdout, /paired: yes, with "Passport" \(QID abcdefgh 12345678\)/);
   assert.ok(fs.existsSync(path.join(data, "paired")));
+});
+
+test("the bridge's log tells the agent where the link stands", () => {
+  const at = (t) => `[2026-11-28T16:56:${t}Z INFO  passwords_ql_bridge]`;
+  let log = `${at("10.100")} asking Passport for access to the Passwords app (approve it on Passport if asked)\n`;
+  assert.match(bridgeLogState(log), /waiting for the user to Allow/);
+  log += `${at("11.000")} connected, with access to the Passwords app\n`;
+  assert.equal(bridgeLogState(log), "connected, with access to the Passwords app");
+  log += `${at("27.500")} request 1 (establish_session) sent to Passport\n`;
+  log += `${at("27.520")} request 1 failed: Open the Passwords app on your Passport Prime, then try again\n`;
+  assert.equal(bridgeLogState(log), "last request failed: Open the Passwords app on your Passport Prime, then try again");
+  log += `${at("40.000")} Passport session ended (None); the next request connects again\n`;
+  assert.match(bridgeLogState(log), /connects again on the next request/);
+  const events = bridgeEvents(log, Date.parse("2026-11-28T16:56:27.000Z"));
+  assert.deepEqual(events.map((e) => e.at - Date.parse("2026-11-28T16:56:27.000Z")).slice(-3), [500, 520, 13000]);
+  assert.equal(events.find((e) => /sent to Passport/.test(e.text)).text, "request 1 (establish_session) sent to Passport");
+});
+
+test("the browser command sets the extension up for the bridge, on loopback", () => {
+  assert.deepEqual(extensionSettings("127.0.0.1:9876"), { developerMode: true, transportKind: "ws", wsServerUrl: "ws://127.0.0.1:9876" });
 });
 
 test("data folder is the same for the CLI and MCP, and can be overridden", () => {

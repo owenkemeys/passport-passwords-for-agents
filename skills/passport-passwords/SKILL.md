@@ -11,7 +11,7 @@ user's computer passes encrypted records between the Prime's USB port and your c
 computer runs the bridge (it holds the pairing key) and the browser with the Passwords extension.
 The user taps **Release** on the Prime for every fill. Passwords go from the Prime straight into
 the page field, never through this chat. Don't read a filled password field back out of the page
-(for example over the browser's debugging port); just submit the form.
+(for example over the browser's debugging port); `fill` reports only its length. Just submit the form.
 
 All commands below are `node <this skill's folder>/scripts/ppa.mjs <command>`. The same safe steps
 are also MCP tools named `foundation_prime_*`.
@@ -39,9 +39,9 @@ are also MCP tools named `foundation_prime_*`.
    Prime prompt). On Windows it runs hidden and logs to `helper.log` and `ql-usb-relay.log` in
    `%LOCALAPPDATA%\Foundation\PrimeHelper`.
 6. `check <device>` then `dial-test <device>`. Expect `dial-test ok`. The test helper then stops by itself.
-7. Browser. If you have your own browser with Chrome extensions, load `<plugin>/extension` unpacked
-   (chrome://extensions, Developer mode, Load unpacked). On a server without one, run `browser`.
-   In the extension's options page, turn on Developer mode, then Simulator mode.
+7. `browser`. Starts Chromium with the Passwords extension (headless on a server) and sets the
+   extension up for the bridge itself: nothing for the user to click. It reuses a browser it
+   already started. DevTools listens on 127.0.0.1:9222 only.
 8. Pair, with the user at the Prime: have them start the helper for real (`helper-command <target>`
    without `--test`, or just re-run its last lines without `-Test`), then run
    `invite <device> --confirmed-at-prime`. It returns at once. The helper opens the code in a browser
@@ -59,20 +59,38 @@ are also MCP tools named `foundation_prime_*`.
 
 ## Fill
 
-1. Ask the user to be at the Prime, with the helper running and the Passwords app open on the Prime.
-2. Start `serve <device> --confirmed-at-prime` in the background. It ends any pairing code still up.
-   The Prime asks to allow this computer the first time.
-3. In the browser, open the login page and click **Fill with Passport** on the login field.
-   The Prime shows the site; the user checks it and taps Release. The button changes to **Filled**.
-4. When done, stop `serve`. The user stops the helper (Windows: `Stop-Process -Name ql-usb-relay`;
-   Linux: Ctrl+C in its terminal); it removes the Tailscale forward as it stops.
+Do every step that needs no Prime first, so the user waits only for the Prime itself.
+
+1. Before asking the user: `browser`, then `open <login URL>`. `open` loads the page and checks it
+   has the **Fill with Passport** button. Neither touches the Prime. Run `check <device>` too.
+2. Ask the user to be at the Prime, unlocked, with the helper running and **the Passwords app open
+   on the Prime**. Tell them they will tap **Release** for this site, and that the prompt times out.
+3. When they say they're there, run, in one go:
+   `serve <device> --confirmed-at-prime` then `fill <login URL> --confirmed-at-prime`.
+   `serve` starts the bridge in the background and returns once it is connected (about a second;
+   the first time ever, the Prime asks to allow this computer first). `fill` clicks the button at
+   once, so the Release prompt shows straight away, then waits for the user's tap. It prints
+   `fill: filled` and the length of the username and password fields, never their values, plus
+   timings. Add `--submit` to submit the login form after a fill.
+   (`fill <login URL> <device> --confirmed-at-prime` also starts the bridge if it isn't running.)
+4. The bridge keeps running for more fills. When done: `stop` (bridge and browser). The user stops
+   the helper (Windows: `Stop-Process -Name ql-usb-relay`; Linux: Ctrl+C in its terminal); it
+   removes the Tailscale forward as it stops.
+
+`status` shows whether the bridge is serving and where its link to the Prime stands.
 
 ## When it fails
 
 - `check` fails: the helper isn't running (on Windows, its log says why), or Tailscale isn't running
   on the user's computer.
 - `dial-test` fails but `check` works: the helper was started without test mode, or another program has the port.
-- Fill hangs on "Approve on Passport...": the Passwords app isn't open on the Prime.
+- `fill: not filled (Open Passwords on Prime)`: the Passwords app isn't open on the Prime. Ask the
+  user to open it and run `fill` again; the bridge stays connected, nothing to restart.
+- `fill: not filled (Rejected)`: the user tapped Deny. Stop and tell them; don't retry around it.
+- `fill: not filled (Reconnect USB)` or `serve` can't reach the Prime: the link dropped (helper
+  stopped, cable, Prime locked). The bridge connects again on the next request; check the helper.
+- `serve` says the port is taken: another program, or a bridge you didn't start with `serve`, holds
+  127.0.0.1:9876. Stop it first.
 - No page opened on the user's computer: the helper is older than release v0.2.0 (re-run
   `helper-command`), or it runs without a desktop session. Show the image, or the text code.
 - The Prime won't read a text code: chat bubbles space lines too far apart. Show the image instead.

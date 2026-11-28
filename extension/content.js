@@ -46,7 +46,7 @@ function fillFailureLabel(e) {
   if (/No Passport Prime paired/i.test(message)) return "Pair device";
   if (/USB interface is not available/i.test(message)) return "Reconnect USB";
   if (/USB interface did not respond/i.test(message)) return "Try repair";
-  if (/Open the Passwords app/i.test(message)) return "Reconnect USB";
+  if (/Open the Passwords app/i.test(message)) return "Open Passwords on Prime";
   if (/disconnected|reconnect|not connected/i.test(message)) return "Reconnect USB";
   return "Failed";
 }

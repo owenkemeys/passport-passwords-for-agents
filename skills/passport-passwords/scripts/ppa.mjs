@@ -22,7 +22,9 @@ const config = JSON.parse(fs.readFileSync(path.join(ROOT, "plugin.config.json"),
 const releases = JSON.parse(fs.readFileSync(path.join(ROOT, "releases.json"), "utf8"));
 export const slug = slugify(config.displayName);
 const PORT = 19876;
-const BRIDGE_WS = "127.0.0.1:9876";
+// Loopback only. The ports can be moved (for tests, or a computer where they're taken).
+const BRIDGE_WS = process.env.PPA_BRIDGE_WS || "127.0.0.1:9876";
+const DEVTOOLS_PORT = Number(process.env.PPA_DEVTOOLS_PORT || 9222);
 
 export function slugify(name) {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -38,6 +40,7 @@ const files = () => {
   return { d, bridge: path.join(d, "passwords-ql-bridge"), state: path.join(d, "bridge.state"),
     paired: path.join(d, "paired"), qr: path.join(d, "pairing-qr.png"),
     inviteLog: path.join(d, "invite.log"), invitePid: path.join(d, "invite.pid"), ext: path.join(d, "extension"),
+    serveLog: path.join(d, "serve.log"), servePid: path.join(d, "serve.pid"), browserPid: path.join(d, "browser.pid"),
     profile: path.join(d, "chrome-profile") };
 };
 
@@ -87,6 +90,8 @@ async function status() {
   lines.push(`bridge: ${fs.existsSync(f.bridge) ? "installed" : "not installed (run install)"}`);
   lines.push(`identity: ${fs.existsSync(f.state) ? "created" : "not created (run init)"}`);
   lines.push(`paired: ${pairing(f)}`);
+  lines.push(`bridge serving: ${bridgeState(f)}`);
+  lines.push(`browser: ${(await devtools()) ? `running, DevTools on 127.0.0.1:${DEVTOOLS_PORT}` : "not running (run browser)"}`);
   return lines.join("\n");
 }
 
@@ -324,33 +329,332 @@ async function invite(device, opts) {
   ].join("\n");
 }
 
-// Runs in the foreground until stopped. Connects to the Prime at once (the Prime asks to allow it).
-function serve(device, opts) {
-  needPrimeOk(opts);
-  const f = files();
-  needBridge(f);
-  stopInvite(f); // it would hold the helper's connection
-  const origin = `chrome-extension://${unpackedExtensionId(f.ext)}`;
-  const p = spawn(f.bridge, ["--state", f.state, "--connect", `${address(device)}:${PORT}`, "serve", "--listen", BRIDGE_WS, "--allowed-origin", origin], { stdio: "inherit" });
-  return new Promise((resolve, reject) => p.on("close", (code) => (code === 0 ? resolve("bridge stopped") : reject(new Error(`bridge exited ${code}`)))));
+// ---- the bridge, serving the extension ------------------------------------------------------------
+
+// The pid of a running `serve` bridge started by this script, or null.
+function bridgePid(f) {
+  const pid = Number(fs.existsSync(f.servePid) && fs.readFileSync(f.servePid, "utf8"));
+  if (!pid) return null;
+  try {
+    const cmd = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
+    return cmd[0] === f.bridge && cmd.includes("serve") ? pid : null;
+  } catch { return null; }
 }
 
-// A browser for an agent on a server: Chromium with the extension, CDP on loopback for the agent.
-function browser() {
+// What the bridge's log says about its link to the Prime, newest first.
+export function bridgeLogState(log) {
+  const lines = log.trim().split("\n").reverse();
+  for (const l of lines) {
+    if (/request \S+ failed: (.*)/.test(l)) return `last request failed: ${/request \S+ failed: (.*)/.exec(l)[1]}`;
+    if (/request \S+ answered/.test(l)) return "connected; the last request was answered";
+    if (/connected, with access to the Passwords app/.test(l)) return "connected, with access to the Passwords app";
+    if (/session ended|is gone; connecting again/.test(l)) return "not connected now; it connects again on the next request";
+    if (/Passport not reached yet: (.*)/.test(l)) return `could not reach the Prime: ${/Passport not reached yet: (.*)/.exec(l)[1]}`;
+    if (/asking Passport for access/.test(l)) return "waiting for the user to Allow this computer on the Prime";
+  }
+  return "starting";
+}
+
+function bridgeState(f) {
+  const pid = bridgePid(f);
+  if (!pid) return "no (it starts with serve or fill, with the user at the Prime)";
+  return `yes (pid ${pid}), ${bridgeLogState(fs.readFileSync(f.serveLog, "utf8"))}`;
+}
+
+function portOpen(hostPort) {
+  const [host, port] = [hostPort.slice(0, hostPort.lastIndexOf(":")), Number(hostPort.slice(hostPort.lastIndexOf(":") + 1))];
+  return new Promise((resolve) => {
+    const sock = net.connect({ host, port, timeout: 1000 });
+    sock.on("connect", () => { sock.destroy(); resolve(true); });
+    sock.on("timeout", () => { sock.destroy(); resolve(false); });
+    sock.on("error", () => resolve(false));
+  });
+}
+
+// Starts the bridge in the background and returns once it is connected to the Prime with access to
+// the Passwords app (a second or so; the first time, after the user taps Allow on the Prime). It
+// keeps running for fills until `stop`. A running bridge is reused.
+async function serve(device, opts) {
+  needPrimeOk(opts);
   const f = files();
-  fs.rmSync(f.ext, { recursive: true, force: true });
-  fs.cpSync(path.join(ROOT, "extension"), f.ext, { recursive: true });
-  const bin = ["chromium", "chromium-browser", "google-chrome-for-testing", "chrome"].find((b) => run("which", [b]).ok);
-  if (!bin) throw new Error("no Chromium found. Branded Google Chrome ignores --load-extension; install Chromium or Chrome for Testing");
-  const args = [`--user-data-dir=${f.profile}`, `--load-extension=${f.ext}`, `--disable-extensions-except=${f.ext}`,
-    "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9222", "--no-first-run"];
-  if (!process.env.DISPLAY && process.platform === "linux") args.push("--headless=new");
-  // Chromium writes crash reports under ~/.config even with its own profile; keep it all in the data folder.
-  const env = { ...process.env, XDG_CONFIG_HOME: path.join(f.d, "config"), XDG_CACHE_HOME: path.join(f.d, "cache") };
-  spawn(bin, args, { detached: true, stdio: "ignore", env }).unref();
+  if (process.env.PPA_BRIDGE_EXTERNAL === "1") return `using the bridge already on ws://${BRIDGE_WS} (PPA_BRIDGE_EXTERNAL=1)`;
+  const running = bridgePid(f);
+  if (running) return `the bridge is already serving (pid ${running}): ${bridgeLogState(fs.readFileSync(f.serveLog, "utf8"))}`;
+  if (!device) throw new Error("the bridge isn't running: pass the device the Prime is plugged into (see devices)");
+  needBridge(f);
+  if (!fs.existsSync(f.state)) throw new Error("no identity yet: run init first");
+  if (await portOpen(BRIDGE_WS)) throw new Error(`${BRIDGE_WS} is taken by another program. Stop it (or an old bridge from an earlier run), then try again.`);
+  stopInvite(f); // it would hold the helper's connection
+  const origin = `chrome-extension://${unpackedExtensionId(f.ext)}`;
+  const log = fs.openSync(f.serveLog, "w", 0o600);
+  const p = spawn(f.bridge, ["--state", f.state, "--connect", `${address(device)}:${PORT}`, "serve", "--listen", BRIDGE_WS, "--allowed-origin", origin],
+    { detached: true, stdio: ["ignore", log, log] });
+  fs.closeSync(log);
+  fs.writeFileSync(f.servePid, String(p.pid));
+  p.unref();
+  const read = () => fs.readFileSync(f.serveLog, "utf8");
+  const started = Date.now();
+  for (let asked = false; ; await sleep(100)) {
+    const log = read();
+    if (p.exitCode !== null || p.signalCode !== null) { fs.rmSync(f.servePid, { force: true }); throw new Error(`the bridge stopped:\n${log.trim()}`); }
+    if (/connected, with access to the Passwords app/.test(log)) return `the bridge is serving on ws://${BRIDGE_WS} and connected to the Prime, with access to the Passwords app (${Date.now() - started} ms). Run fill next.`;
+    const unreached = /Passport not reached yet: (.*)/.exec(log);
+    if (unreached) { stopBridge(f); throw new Error(`the bridge could not reach the Prime: ${unreached[1]}. Check the helper with check ${device}, and that the Prime is plugged in and unlocked.`); }
+    if (!asked && /asking Passport for access/.test(log)) asked = true;
+    if (Date.now() - started > 90000) {
+      return asked
+        ? "the bridge is waiting for the user to tap Allow for this computer on the Prime. Run status to see when it is connected."
+        : `the bridge has not connected after 90 s. It keeps trying; run status, or stop.\n${log.trim()}`;
+    }
+  }
+}
+
+function stopBridge(f) {
+  const pid = bridgePid(f);
+  if (pid) process.kill(pid, "SIGTERM");
+  fs.rmSync(f.servePid, { force: true });
+  return pid;
+}
+
+// Stops the bridge and the plugin's browser.
+async function stop() {
+  const f = files();
+  const out = [];
+  const pid = stopBridge(f);
+  out.push(pid ? `stopped the bridge (pid ${pid})` : "the bridge was not running");
+  const bpid = browserPid(f);
+  if (bpid) {
+    process.kill(bpid, "SIGTERM");
+    for (let t = 0; t < 50 && browserPid(f); t++) await sleep(100);
+    out.push(`stopped the browser (pid ${bpid})`);
+  }
+  fs.rmSync(f.browserPid, { force: true });
+  return out.join("\n");
+}
+
+// ---- the browser, driven over DevTools on loopback -------------------------------------------------
+
+function browserPid(f) {
+  const pid = Number(fs.existsSync(f.browserPid) && fs.readFileSync(f.browserPid, "utf8"));
+  if (!pid) return null;
+  try {
+    // Chromium rewrites its command line in /proc (one string, not NUL-separated arguments).
+    return fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(`--user-data-dir=${f.profile}`) ? pid : null;
+  } catch { return null; }
+}
+
+async function devtools() {
+  try {
+    const r = await fetch(`http://127.0.0.1:${DEVTOOLS_PORT}/json/version`, { signal: AbortSignal.timeout(1000) });
+    return r.ok ? await r.json() : null;
+  } catch { return null; }
+}
+
+// A DevTools Protocol client over the browser's WebSocket (flat sessions).
+async function cdpConnect(url) {
+  const ws = new WebSocket(url);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error(`could not open DevTools at ${url}`)); });
+  let n = 0;
+  const pending = new Map(), handlers = new Set();
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.id && pending.has(m.id)) {
+      const { resolve, reject } = pending.get(m.id); pending.delete(m.id);
+      m.error ? reject(new Error(`${m.error.message}`)) : resolve(m.result);
+    } else handlers.forEach((h) => h(m));
+  };
+  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+    const id = ++n; pending.set(id, { resolve, reject });
+    ws.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }));
+  });
+  return { send, on: (h) => handlers.add(h), close: () => ws.close() };
+}
+
+async function attachTab(cdp, targetId) {
+  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+  const tab = (method, params) => cdp.send(method, params, sessionId);
+  const evaluate = async (expression) => (await tab("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result.value;
+  return { targetId, tab, evaluate, close: () => cdp.send("Target.closeTarget", { targetId }) };
+}
+
+async function openTab(cdp, url) {
+  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+  const page = await attachTab(cdp, targetId);
+  const { errorText } = await page.tab("Page.navigate", { url });
+  if (errorText) throw new Error(`could not open ${url}: ${errorText}`);
+  for (let t = 0; t < 300; t++) {
+    const state = await page.evaluate("location.href === 'about:blank' ? '' : document.readyState").catch(() => "");
+    if (state === "complete") break;
+    await sleep(100);
+  }
+  return page;
+}
+
+// A tab already showing `url` (opened by `open`), or a new one.
+async function tabFor(cdp, url) {
+  const same = (a) => { try { const x = new URL(a), y = new URL(url); return x.origin === y.origin && x.pathname === y.pathname; } catch { return false; } };
+  const { targetInfos } = await cdp.send("Target.getTargets");
+  const open = targetInfos.find((t) => t.type === "page" && same(t.url));
+  return open ? { page: await attachTab(cdp, open.targetId), reused: true } : { page: await openTab(cdp, url), reused: false };
+}
+
+async function fillButton(page, wait = 10000) {
+  for (const end = Date.now() + wait; ;) {
+    const button = findButton((await page.tab("DOM.getDocument", { depth: -1, pierce: true })).root, "Fill with Passport");
+    if (button || Date.now() > end) return button;
+    await sleep(100);
+  }
+}
+
+// The extension's settings for the bridge: WebSocket transport to it, on loopback.
+export function extensionSettings(bridgeWs = BRIDGE_WS) {
+  return { developerMode: true, transportKind: "ws", wsServerUrl: `ws://${bridgeWs}` };
+}
+
+// Starts Chromium with the extension (or reuses the one already running) and sets the extension up
+// for the bridge. Safe to run any time: it never talks to the Prime.
+async function browser() {
+  const f = files();
   const id = unpackedExtensionId(f.ext);
-  return [`started ${bin} with the extension (ID ${id}), DevTools on http://127.0.0.1:9222`,
-    `Next, in that browser: open chrome-extension://${id}/options.html, turn on Developer mode, then Simulator mode (it uses ws://${BRIDGE_WS}).`].join("\n");
+  let version = await devtools();
+  let started = "";
+  if (!version) {
+    fs.rmSync(f.ext, { recursive: true, force: true });
+    fs.cpSync(path.join(ROOT, "extension"), f.ext, { recursive: true });
+    const bin = ["chromium", "chromium-browser", "google-chrome-for-testing", "chrome"].find((b) => run("which", [b]).ok);
+    if (!bin) throw new Error("no Chromium found. Branded Google Chrome ignores --load-extension; install Chromium or Chrome for Testing");
+    const args = [`--user-data-dir=${f.profile}`, `--load-extension=${f.ext}`, `--disable-extensions-except=${f.ext}`,
+      "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${DEVTOOLS_PORT}`, "--no-first-run", "--no-default-browser-check"];
+    if (!process.env.DISPLAY && process.platform === "linux") args.push("--headless=new");
+    // Chromium writes crash reports under ~/.config even with its own profile; keep it all in the data folder.
+    const env = { ...process.env, XDG_CONFIG_HOME: path.join(f.d, "config"), XDG_CACHE_HOME: path.join(f.d, "cache") };
+    const p = spawn(bin, args, { detached: true, stdio: "ignore", env });
+    p.unref();
+    fs.writeFileSync(f.browserPid, String(p.pid));
+    for (let t = 0; t < 150 && !(version = await devtools()); t++) await sleep(100);
+    if (!version) throw new Error(`${bin} did not open DevTools on 127.0.0.1:${DEVTOOLS_PORT} within 15 s`);
+    started = `started ${bin}`;
+  } else if (!browserPid(f)) {
+    started = `reusing the browser already on DevTools port ${DEVTOOLS_PORT}`;
+  } else started = "the browser was already running";
+  const cdp = await cdpConnect(version.webSocketDebuggerUrl);
+  try {
+    const want = extensionSettings();
+    const page = await openTab(cdp, `chrome-extension://${id}/options.html`);
+    const got = await page.evaluate(`chrome.storage.local.set(${JSON.stringify(want)}).then(() => chrome.storage.local.get(${JSON.stringify(Object.keys(want))}))`)
+      .catch((e) => { throw new Error(`the extension (ID ${id}) is not loaded in that browser: ${e.message}. Run stop, then browser.`); });
+    await page.close();
+    for (const [k, v] of Object.entries(want)) if (got?.[k] !== v) throw new Error(`the extension did not keep its setting ${k}`);
+  } finally { cdp.close(); }
+  return `${started} with the Passwords extension (ID ${id}), set up for the bridge at ws://${BRIDGE_WS}. DevTools on 127.0.0.1:${DEVTOOLS_PORT}. No Prime prompt.`;
+}
+
+// ---- fill --------------------------------------------------------------------------------------------
+
+// The labels the extension's button shows when a fill ends.
+const FILL_DONE = ["Filled", "No saved login", "Rejected", "Timed out", "Unlock Passport", "Try again", "Choose account",
+  "Pair device", "Reconnect USB", "Try repair", "Open Passwords on Prime", "Failed"];
+
+// Finds a button by its label anywhere in the page, inside closed shadow roots too (DevTools sees them).
+function findButton(node, label) {
+  if (node.nodeName === "BUTTON" && (node.children || []).some((c) => c.nodeType === 3 && c.nodeValue.trim() === label)) return node;
+  for (const c of [...(node.children || []), ...(node.shadowRoots || []), ...(node.contentDocument ? [node.contentDocument] : [])]) {
+    const hit = findButton(c, label);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+// Bridge log lines (env_logger, UTC with milliseconds) at or after `since` (ms since the epoch).
+export function bridgeEvents(log, since) {
+  return log.split("\n").map((l) => {
+    const m = /^\[(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z) \S+\s+\S+\] (.*)$/.exec(l);
+    return m && { at: Date.parse(m[1]), text: m[2] };
+  }).filter((e) => e && e.at >= since - 1000);
+}
+
+// Opens the login page ahead of the fill, so nothing is left to load once the user is at the Prime.
+async function openPage(url) {
+  if (!/^https?:\/\//.test(url || "")) throw new Error("open needs the login page's URL (http or https)");
+  await browser();
+  const cdp = await cdpConnect((await devtools()).webSocketDebuggerUrl);
+  try {
+    const t0 = Date.now();
+    const { page, reused } = await tabFor(cdp, url);
+    const button = await fillButton(page);
+    if (!button) throw new Error(`no Fill with Passport button on ${url}: the page has no password field the extension recognises (it may need a username step first)`);
+    return `${reused ? "already open" : `opened in ${Date.now() - t0} ms`}: ${url} has the Fill with Passport button. No Prime prompt. Next, with the user at the Prime: fill.`;
+  } finally { cdp.close(); }
+}
+
+// Opens `url` in the plugin's browser and clicks the extension's Fill with Passport button, so the
+// Prime shows its Release prompt at once. Reports filled or not, and field lengths; never values.
+async function fill(url, device, opts) {
+  needPrimeOk(opts);
+  if (!/^https?:\/\//.test(url || "")) throw new Error("fill needs the login page's URL (http or https)");
+  const f = files();
+  const t0 = Date.now();
+  const steps = [];
+  // Both are no-ops when already up, which they should be: run browser, then serve, before fill.
+  if (!(await devtools())) await browser(); // `browser` (or `open`) should have run before the ask
+  steps.push(`browser ready ${Date.now() - t0} ms`);
+  const served = await serve(device, opts);
+  if (!/serving|already serving|PPA_BRIDGE_EXTERNAL/.test(served)) throw new Error(served);
+  steps.push(`bridge ready ${Date.now() - t0} ms`);
+  const cdp = await cdpConnect((await devtools()).webSocketDebuggerUrl);
+  try {
+    const { page, reused } = await tabFor(cdp, url);
+    steps.push(reused ? `page already open ${Date.now() - t0} ms` : `page loaded ${Date.now() - t0} ms (run open first to have it ready)`);
+    const button = await fillButton(page);
+    if (!button) throw new Error(`no Fill with Passport button on ${url}: the page has no password field the extension recognises, or the extension isn't loaded (run browser)`);
+    await page.tab("DOM.scrollIntoViewIfNeeded", { nodeId: button.nodeId }).catch(() => {});
+    const { model } = await page.tab("DOM.getBoxModel", { nodeId: button.nodeId });
+    const q = model.border, x = (q[0] + q[4]) / 2, y = (q[1] + q[5]) / 2;
+    const { object } = await page.tab("DOM.resolveNode", { nodeId: button.nodeId });
+    const label = async () => (await page.tab("Runtime.callFunctionOn", { objectId: object.objectId, functionDeclaration: "function () { return this.textContent; }", returnByValue: true })).result.value;
+    const click = Date.now();
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+      await page.tab("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? "none" : "left", clickCount: 1 });
+    }
+    let result = null, waited = false;
+    while (!result && Date.now() - click < 160000) {
+      const now = await label();
+      if (FILL_DONE.includes(now)) result = now;
+      else if (now !== "Fill with Passport") waited = true;
+      else if (waited) result = "Failed";
+      else if (Date.now() - click > 3000) throw new Error("the click did not start a fill: the button did not change");
+      if (!result) await sleep(50);
+    }
+    const done = Date.now();
+    // Timings from the bridge's own log, when this script runs it
+    const events = fs.existsSync(f.serveLog) ? bridgeEvents(fs.readFileSync(f.serveLog, "utf8"), click) : [];
+    const first = events.find((e) => /request \S+ \(\w+\) sent to Passport/.test(e.text));
+    const release = events.find((e) => /\(release_credential\) sent to Passport/.test(e.text));
+    const failed = events.filter((e) => /request \S+ failed: /.test(e.text)).pop();
+    const out = [`fill: ${result === "Filled" ? "filled" : `not filled (${result || "no answer from the Prime in time"})`}`];
+    if (result === "Filled") {
+      // Lengths only, so the agent can tell both fields got something. Never read the values out.
+      const lengths = await page.evaluate(`(() => {
+        const pw = document.querySelector('input[type="password"]');
+        const inputs = [...document.querySelectorAll('input')].filter((i) => /^(text|email|tel|)$/.test(i.type) && i.offsetParent !== null);
+        const before = inputs.filter((i) => pw && (i.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING));
+        const user = before[before.length - 1];
+        return { user: user ? user.value.length : null, password: pw ? pw.value.length : null };
+      })()`);
+      out.push(`username field: ${lengths.user ?? "none found"} characters; password field: ${lengths.password} characters`);
+      if (opts.submit) {
+        await page.evaluate(`(() => { const pw = document.querySelector('input[type="password"]'); pw.form ? pw.form.requestSubmit() : pw.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
+        await sleep(1500);
+        out.push(`submitted; the page is now ${await page.evaluate("location.origin + location.pathname")}`);
+      }
+    } else if (failed) out.push(`the bridge says: ${failed.text.replace(/^request \S+ failed: /, "")}`);
+    out.push(`timings: ${steps.join(", ")}, clicked ${click - t0} ms`);
+    if (first) out.push(`click to the first request leaving the bridge: ${first.at - click} ms`);
+    if (release) out.push(`click to the release request leaving the bridge for the Prime: ${release.at - click} ms`);
+    out.push(`click to the end (the user's tap included): ${((done - click) / 1000).toFixed(1)} s`);
+    out.push(`the page stays open in the plugin's browser (DevTools target ${page.targetId})`);
+    return out.join("\n");
+  } finally { cdp.close(); }
 }
 
 // ---- MCP (stdio, newline-delimited JSON-RPC). Only steps that never prompt the Prime. ------------
@@ -362,6 +666,8 @@ const TOOLS = [
   ["foundation_prime_devices", "List the user's Tailscale devices, to find the computer the Prime is plugged into.", {}, () => devices()],
   ["foundation_prime_helper_command", "Return the commands the user runs on the computer the Prime is plugged into, to download, verify and start the USB helper.", { target: { type: "string", enum: ["windows", "linux-x86_64", "linux-aarch64"] }, test: { type: "boolean", description: "Start the helper in network-test mode (no USB, no Prime prompt)" } }, (a) => helperCommand(a.target, a.test)],
   ["foundation_prime_check", "Check that the helper's port is reachable on that device over Tailscale. Never prompts the Prime.", { device: { type: "string" } }, (a) => check(a.device)],
+  ["foundation_prime_browser", "Start Chromium with the Passwords extension for this agent (or reuse it) and set the extension up for the bridge. Never prompts the Prime.", {}, () => browser()],
+  ["foundation_prime_open", "Open a login page in the plugin's browser ahead of a fill and check it has the Fill with Passport button. Never prompts the Prime.", { url: { type: "string" } }, (a) => openPage(a.url)],
   ["foundation_prime_dial_test", "Echo one record through the helper started in test mode. Never prompts the Prime.", { device: { type: "string" } }, (a) => dialTest(a.device)],
 ];
 
@@ -380,7 +686,7 @@ function mcp() {
       }
       if (method === "ping") return send({ jsonrpc: "2.0", id, result: {} });
       if (method === "tools/list") {
-        return send({ jsonrpc: "2.0", id, result: { tools: TOOLS.map(([name, description, props]) => ({ name, description, inputSchema: { type: "object", properties: props, required: Object.keys(props).filter((k) => k === "device" || k === "target") } })) } });
+        return send({ jsonrpc: "2.0", id, result: { tools: TOOLS.map(([name, description, props]) => ({ name, description, inputSchema: { type: "object", properties: props, required: Object.keys(props).filter((k) => k === "device" || k === "target" || k === "url") } })) } });
       }
       if (method === "tools/call") {
         const tool = TOOLS.find((t) => t[0] === params.name);
@@ -402,26 +708,33 @@ function mcp() {
 // ---- CLI ----------------------------------------------------------------------------------------
 
 const USAGE = `usage: ppa.mjs <command>
-  status                         what is set up here
+  status                         what is set up here, and whether the bridge and browser run
   install                        download the bridge, check its SHA-256
   init [--name NAME]             create this computer's QL identity
   devices                        list Tailscale devices
   helper-command TARGET [--test] commands for the Prime's computer (windows | linux-x86_64 | linux-aarch64)
   check DEVICE                   is the helper's port reachable (no Prime prompt)
   dial-test DEVICE               echo through the helper in test mode (no Prime prompt)
-  browser                        start Chromium with the extension, for an agent on a server
-  invite DEVICE --confirmed-at-prime   pair: prints a QR code the user scans with the Prime, then returns;
+  browser                        start Chromium with the extension, set up for the bridge (no Prime prompt)
+  open URL                       open the login page in that browser ahead of the fill (no Prime prompt)
+  stop                           stop the bridge and the browser
+  invite DEVICE --confirmed-at-prime   pair: the helper shows a QR code the user scans with the Prime, then returns;
                                        status shows when it paired (PROMPTS THE PRIME)
-  serve DEVICE --confirmed-at-prime    run the bridge for the extension (PROMPTS THE PRIME)
+  serve DEVICE --confirmed-at-prime    start the bridge in the background and connect to the Prime
+                                       (the first time, the Prime asks to allow this computer)
+  fill URL [DEVICE] --confirmed-at-prime [--submit]
+                                 open URL in the browser and click Fill with Passport; the Prime shows
+                                 Release at once. Reports filled or not and field lengths (PROMPTS THE PRIME)
   mcp                            serve the prompt-free steps as MCP tools on stdio`;
 
 async function main(argv) {
   const [cmd, ...rest] = argv;
   const flag = (n) => rest.includes(n);
   const opt = (n) => { const i = rest.indexOf(n); return i >= 0 ? rest[i + 1] : undefined; };
-  const arg = rest.find((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1] === "--name"));
+  const args = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1] === "--name"));
+  const arg = args[0];
   const need = () => { if (!arg) throw new Error(`${cmd} needs a device name (see devices)`); return arg; };
-  const opts = { confirmedAtPrime: flag("--confirmed-at-prime") };
+  const opts = { confirmedAtPrime: flag("--confirmed-at-prime"), submit: flag("--submit") };
   switch (cmd) {
     case "status": return status();
     case "install": return install();
@@ -431,13 +744,25 @@ async function main(argv) {
     case "check": return check(need());
     case "dial-test": return dialTest(need());
     case "browser": return browser();
+    case "open": return openPage(arg);
+    case "stop": return stop();
     case "invite": return invite(need(), opts);
-    case "serve": return serve(need(), opts);
+    case "serve": needPrimeOk(opts); return serve(need(), opts);
+    case "fill": return fill(args[0], args[1], opts);
     case "mcp": mcp(); return null;
     default: return USAGE;
   }
 }
 
+// Node before 22 has WebSocket only behind a flag; DevTools needs it. Run again with the flag.
+function needsWebSocketFlag() {
+  return typeof globalThis.WebSocket === "undefined" && !process.execArgv.includes("--experimental-websocket");
+}
+
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (needsWebSocketFlag()) {
+    const r = spawnSync(process.execPath, ["--experimental-websocket", "--no-warnings", ...process.execArgv, ...process.argv.slice(1)], { stdio: "inherit" });
+    process.exit(r.status ?? 1);
+  }
   main(process.argv.slice(2)).then((out) => { if (out) console.log(out); }, (e) => { console.error(e.message); process.exit(1); });
 }

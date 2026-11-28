@@ -55,12 +55,14 @@ manifest from it; `node tools/build.mjs --check` (run by the tests) fails if one
 - Claude Code: `claude plugin marketplace add <this folder>` then `claude plugin install passport-passwords-for-agents@passport-passwords-for-agents-dev`
 - Codex: `codex plugin marketplace add <this folder>` then `codex plugin add passport-passwords-for-agents@passport-passwords-for-agents-dev`
 - Grok Bot: from the marketplace once listed (`.cursor-plugin/plugin.json`). The Grok CLI loads the same
-  layout: `grok plugin install --trust <this folder>`, then `grok mcp doctor` should list 7 tools.
+  layout: `grok plugin install --trust <this folder>`, then `grok mcp doctor` should list 9 tools.
 
 ## Develop
 
 `node --test` runs the tests. `test/windows-launch-under-pwsh.sh` runs the Windows launch lines under pwsh
 on Linux, from a path with spaces, against the released helper scripts; `test/linux-helper-flow.sh`
-runs the Linux paste-in commands and a dial-test through the test-mode helper. `node tools/release-manifest.mjs <folder>` rewrites `releases.json`
+runs the Linux paste-in commands and a dial-test through the test-mode helper; `test/fill-flow.sh`
+runs `browser`, `open` and `fill` in Chromium against a stand-in bridge and login page (no Prime). `node tools/release-manifest.mjs <folder>` rewrites `releases.json`
 from a folder of release files. `extension/` is a copy of the Passwords extension from
-BitcoinQnA/passport-passwords at the commit in `extension/SOURCE_COMMIT`.
+BitcoinQnA/passport-passwords at the commit in `extension/SOURCE_COMMIT`, with one change: the fill
+button says "Open Passwords on Prime" (not "Reconnect USB") when the Passwords app isn't open.

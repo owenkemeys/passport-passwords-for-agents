@@ -1,12 +1,12 @@
 {
   "repo": "owenkemeys/passport-passwords",
-  "tag": "agents-helper-v0.2.0",
+  "tag": "agents-helper-v0.3.0",
   "assets": {
     "70-passport-prime.rules": "cfd3f5254cf3687b1238052e7e2931e52f3e5581dc2c5fe6eda8c42684cdcee1",
     "install-helper.ps1": "b040e6a48f81d192eb2e0c9e233e059e51e8a85ddd0e694334b88a09abfdacdc",
     "install-helper.sh": "79e0d3ec0b0a421074469c88812eb0cdc01a69d1e984c46be211d00dfe8d4739",
-    "passwords-ql-bridge-linux-aarch64": "e0e4f6c4e26eb9b3ff94c16ba5434bc328fb575d60f8398155bc228636d506ea",
-    "passwords-ql-bridge-linux-x86_64": "651363be2fffde27ad23c5cb69b6bcb85a065ce1241ed67b0e137b934dde84fa",
+    "passwords-ql-bridge-linux-aarch64": "6b8a41a85dc66be4ec31e55a8ecd0fa0a815d7edea0a13548293ef2d67381364",
+    "passwords-ql-bridge-linux-x86_64": "99280994fb64cb14b96aa98a5cab8c24044b5d93b3ca16f8aff9893d3a0b19c6",
     "ql-usb-relay-linux-aarch64": "90bf4d1a85b8cccc7204ebb1ae694c16524bb129c616c9e49bf31ded192ee4f3",
     "ql-usb-relay-linux-x86_64": "a1020863ab7ee0517c64a082059784c164096c96325d090c049f4e461c3e2edc",
     "ql-usb-relay-windows-x86_64.exe": "1ca946e8c882aa1f226285fed404183b9600b5339cc0554ef2037e66fc4c0ca7",
