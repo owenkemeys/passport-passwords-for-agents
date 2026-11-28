@@ -1,6 +1,6 @@
 {
   "repo": "owenkemeys/passport-passwords",
-  "tag": "agents-helper-v0.1.0",
+  "tag": "agents-helper-v0.1.1",
   "assets": {
     "70-passport-prime.rules": "cfd3f5254cf3687b1238052e7e2931e52f3e5581dc2c5fe6eda8c42684cdcee1",
     "install-helper.ps1": "b040e6a48f81d192eb2e0c9e233e059e51e8a85ddd0e694334b88a09abfdacdc",
@@ -10,7 +10,7 @@
     "ql-usb-relay-linux-aarch64": "c070cbf7c3e6124a9c2c82454622213c1b0539ab7214c44b6edbf9db41e8af3c",
     "ql-usb-relay-linux-x86_64": "d975b46078f2d3b1b1c8612c109e045f061eafcd307e2423f3e862d472c516ef",
     "ql-usb-relay-windows-x86_64.exe": "c6758b000a9ca7fb1da53c36e9f5d6761b44f425972bd0f9c3d76fb43725e199",
-    "run-helper.ps1": "b04bd9b28629e3742ed6bc087c854727db10f4238778652f63528f44c425d2c6",
+    "run-helper.ps1": "52056dc5554cd213ccfdd1ff0d2c7938519ac3ff4ff4a23d23a0bca7f27dbdf9",
     "run-helper.sh": "480423d8935879822968c434746b891bd7ed52c411231ad921d19c24bd1b6a23"
   }
 }

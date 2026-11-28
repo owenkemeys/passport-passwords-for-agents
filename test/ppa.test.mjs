@@ -61,6 +61,8 @@ test("helper commands pin every file to its release checksum", () => {
     assert.ok(win.includes(releases.assets[f].toUpperCase()), f);
   }
   assert.match(win, /'-Test'/);
+  assert.match(win, /Start-Process powershell -WindowStyle Hidden .*'-LogFile'/); // no console window
+  assert.match(win, /Stop-Process -Name ql-usb-relay/);
   assert.doesNotMatch(helperCommand("windows", false), /-Test/);
   const lin = helperCommand("linux-aarch64", true);
   for (const f of ["ql-usb-relay-linux-aarch64", "install-helper.sh", "run-helper.sh"]) assert.ok(lin.includes(releases.assets[f]), f);

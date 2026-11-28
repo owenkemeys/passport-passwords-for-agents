@@ -154,8 +154,6 @@ export function helperCommand(target, test) {
   if (target === "windows") {
     const exe = "ql-usb-relay-windows-x86_64.exe";
     const list = [exe, "install-helper.ps1", "run-helper.ps1"].map((n) => `'${n}'='${h(n).toUpperCase()}'`).join("; ");
-    // Start-Process joins ArgumentList without quoting; keep quotes so a space in the path survives.
-    const run = `"\`"$env:LOCALAPPDATA\\Foundation\\PrimeHelper\\run-helper.ps1\`""`;
     return [
       "# Paste into PowerShell on the computer the Prime is plugged into. No admin needed.",
       "$ErrorActionPreference = 'Stop'; $d = Join-Path $env:TEMP 'prime-helper'; New-Item -ItemType Directory -Force $d | Out-Null",
@@ -163,7 +161,11 @@ export function helperCommand(target, test) {
       "foreach ($f in $files.Keys) { Invoke-WebRequest \"$base/$f\" -OutFile (Join-Path $d $f) -UseBasicParsing; if ((Get-FileHash -Algorithm SHA256 (Join-Path $d $f)).Hash -ne $files[$f]) { throw \"checksum mismatch: $f\" } }",
       `Copy-Item (Join-Path $d '${exe}') (Join-Path $d 'ql-usb-relay.exe') -Force`,
       `& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $d 'install-helper.ps1') -Exe (Join-Path $d 'ql-usb-relay.exe') -Sha256 '${h(exe)}'`,
-      `Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-NoExit','-File',${run}${test ? ",'-Test'" : ""}`,
+      "$h = Join-Path $env:LOCALAPPDATA 'Foundation\\PrimeHelper'",
+      // Hidden window, output in a log. Start-Process joins ArgumentList without quoting, so the
+      // paths carry their own quotes to survive spaces.
+      `Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"\`"$h\\run-helper.ps1\`"",'-LogFile',"\`"$h\\helper.log\`""${test ? ",'-Test'" : ""}`,
+      `"The helper is running in the background${test ? " in test mode (it stops by itself after the test)" : ""}. Log: $h\\helper.log. To stop it: Stop-Process -Name ql-usb-relay"`,
     ].join("\n");
   }
   const m = /^linux-(x86_64|aarch64)$/.exec(target);

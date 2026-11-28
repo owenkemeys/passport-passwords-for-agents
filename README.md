@@ -11,7 +11,7 @@ serves the prompt-free steps as MCP tools.
 
 ```
 Passport Prime --USB-- ql-usb-relay (your computer; no keys; listens on 127.0.0.1)
-                          ^ tailscale serve --tcp 19876 (your tailnet only, while its window is open)
+                          ^ tailscale serve --tcp 19876 (your tailnet only, while the helper runs)
                           |
 agent's computer: passwords-ql-bridge (holds the pairing key) <-- Chromium + Passwords extension
 ```
