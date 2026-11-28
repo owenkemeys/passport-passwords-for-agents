@@ -152,7 +152,8 @@ export function helperCommand(target, test) {
   if (target === "windows") {
     const exe = "ql-usb-relay-windows-x86_64.exe";
     const list = [exe, "install-helper.ps1", "run-helper.ps1"].map((n) => `'${n}'='${h(n).toUpperCase()}'`).join("; ");
-    const run = `"$env:LOCALAPPDATA\\Foundation\\PrimeHelper\\run-helper.ps1"`;
+    // Start-Process joins ArgumentList without quoting; keep quotes so a space in the path survives.
+    const run = `"\`"$env:LOCALAPPDATA\\Foundation\\PrimeHelper\\run-helper.ps1\`""`;
     return [
       "# Paste into PowerShell on the computer the Prime is plugged into. No admin needed.",
       "$ErrorActionPreference = 'Stop'; $d = Join-Path $env:TEMP 'prime-helper'; New-Item -ItemType Directory -Force $d | Out-Null",
@@ -176,8 +177,10 @@ export function helperCommand(target, test) {
   ].join("\n");
 }
 
+// Check the pinned hash before every launch, not only at download.
 function needBridge(f) {
   if (!fs.existsSync(f.bridge)) throw new Error("the bridge is not installed: run install first");
+  verify(platformAsset("passwords-ql-bridge"), fs.readFileSync(f.bridge));
 }
 
 function needPrimeOk(opts) {
@@ -247,6 +250,7 @@ const TOOLS = [
 function mcp() {
   const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");
   const rl = readline.createInterface({ input: process.stdin });
+  const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
   rl.on("line", async (line) => {
     let msg;
     try { msg = JSON.parse(line); } catch { return; }
@@ -254,7 +258,7 @@ function mcp() {
     if (id === undefined) return; // notifications
     try {
       if (method === "initialize") {
-        return send({ jsonrpc: "2.0", id, result: { protocolVersion: params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: slug, version: config.version } } });
+        return send({ jsonrpc: "2.0", id, result: { protocolVersion: PROTOCOLS.includes(params?.protocolVersion) ? params.protocolVersion : PROTOCOLS[0], capabilities: { tools: {} }, serverInfo: { name: slug, version: config.version } } });
       }
       if (method === "ping") return send({ jsonrpc: "2.0", id, result: {} });
       if (method === "tools/list") {

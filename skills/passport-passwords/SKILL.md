@@ -10,7 +10,8 @@ else, usually a server on the same Tailscale network (tailnet). A small keyless 
 user's computer passes encrypted records between the Prime's USB port and your computer. Your
 computer runs the bridge (it holds the pairing key) and the browser with the Passwords extension.
 The user taps **Release** on the Prime for every fill. Passwords go from the Prime straight into
-the page field. You never see them, and they are never in this chat.
+the page field, never through this chat. Don't read a filled password field back out of the page
+(for example over the browser's debugging port); just submit the form.
 
 All commands below are `node <this skill's folder>/scripts/ppa.mjs <command>`. The same safe steps
 are also MCP tools named `foundation_prime_*`.
