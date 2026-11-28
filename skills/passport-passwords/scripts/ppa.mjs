@@ -112,13 +112,23 @@ function init(name) {
 
 function devices() {
   const s = tailscaleStatus();
-  return Object.values(s.Peer || {}).map((p) =>
+  // Peers without an OS are exit-node services (for example Mullvad), not the user's computers.
+  return Object.values(s.Peer || {}).filter((p) => p.OS).map((p) =>
     `${p.Online ? "online " : "offline"} ${String(p.OS).padEnd(8)} ${p.DNSName.replace(/\.$/, "").split(".")[0]}`).join("\n");
 }
 
+// The system resolver may not know tailnet names (MagicDNS off for it), so ask Tailscale.
+function address(device) {
+  const r = run("tailscale", ["ip", "-4", device]);
+  const ip = r.ok && r.out.trim().split("\n")[0];
+  if (!ip || !net.isIP(ip)) throw new Error(`${device} is not a device on this tailnet (see devices)`);
+  return ip;
+}
+
 function check(device) {
+  const host = address(device);
   return new Promise((resolve, reject) => {
-    const sock = net.connect({ host: device, port: PORT, timeout: 10000 });
+    const sock = net.connect({ host, port: PORT, timeout: 10000 });
     sock.on("connect", () => { sock.destroy(); resolve(`${device}:${PORT} is open: the helper is listening`); });
     const fail = (why) => { sock.destroy(); reject(new Error(`${device}:${PORT} is not reachable (${why}): the helper is not running on ${device}, or its Tailscale is not publishing the port`)); };
     sock.on("timeout", () => fail("timeout"));
@@ -129,7 +139,7 @@ function check(device) {
 function dialTest(device) {
   const f = files();
   needBridge(f);
-  const r = run(f.bridge, ["--state", f.state, "--connect", `${device}:${PORT}`, "dial-test"], { timeout: 60000 });
+  const r = run(f.bridge, ["--state", f.state, "--connect", `${address(device)}:${PORT}`, "dial-test"], { timeout: 60000 });
   if (!r.ok) throw new Error(r.out.trim());
   return r.out.trim();
 }
@@ -182,7 +192,7 @@ function invite(device, opts) {
   needBridge(f);
   if (!fs.existsSync(f.state)) throw new Error("no identity yet: run init first");
   return new Promise((resolve, reject) => {
-    const p = spawn(f.bridge, ["--state", f.state, "--connect", `${device}:${PORT}`, "invite", "--qr-png", f.qr], { stdio: ["ignore", "pipe", "inherit"] });
+    const p = spawn(f.bridge, ["--state", f.state, "--connect", `${address(device)}:${PORT}`, "invite", "--qr-png", f.qr], { stdio: ["ignore", "pipe", "inherit"] });
     let out = "";
     p.stdout.on("data", (b) => { out += b; process.stdout.write(b); });
     p.on("close", (code) => {
@@ -200,7 +210,7 @@ function serve(device, opts) {
   const f = files();
   needBridge(f);
   const origin = `chrome-extension://${unpackedExtensionId(f.ext)}`;
-  const p = spawn(f.bridge, ["--state", f.state, "--connect", `${device}:${PORT}`, "serve", "--listen", BRIDGE_WS, "--allowed-origin", origin], { stdio: "inherit" });
+  const p = spawn(f.bridge, ["--state", f.state, "--connect", `${address(device)}:${PORT}`, "serve", "--listen", BRIDGE_WS, "--allowed-origin", origin], { stdio: "inherit" });
   return new Promise((resolve, reject) => p.on("close", (code) => (code === 0 ? resolve("bridge stopped") : reject(new Error(`bridge exited ${code}`)))));
 }
 
@@ -214,7 +224,9 @@ function browser() {
   const args = [`--user-data-dir=${f.profile}`, `--load-extension=${f.ext}`, `--disable-extensions-except=${f.ext}`,
     "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9222", "--no-first-run"];
   if (!process.env.DISPLAY && process.platform === "linux") args.push("--headless=new");
-  spawn(bin, args, { detached: true, stdio: "ignore" }).unref();
+  // Chromium writes crash reports under ~/.config even with its own profile; keep it all in the data folder.
+  const env = { ...process.env, XDG_CONFIG_HOME: path.join(f.d, "config"), XDG_CACHE_HOME: path.join(f.d, "cache") };
+  spawn(bin, args, { detached: true, stdio: "ignore", env }).unref();
   const id = unpackedExtensionId(f.ext);
   return [`started ${bin} with the extension (ID ${id}), DevTools on http://127.0.0.1:9222`,
     `Next, in that browser: open chrome-extension://${id}/options.html, turn on Developer mode, then Simulator mode (it uses ws://${BRIDGE_WS}).`].join("\n");

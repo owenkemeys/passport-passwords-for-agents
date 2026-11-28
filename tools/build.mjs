@@ -23,9 +23,11 @@ const out = {
   "mcp.json": { $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
     mcpServers: { [name]: { type: "stdio", ...server("${PLUGIN_ROOT}") } } },
   // Claude Code
-  ".claude-plugin/plugin.json": { ...meta, displayName: c.displayName },
+  ".claude-plugin/plugin.json": { ...meta, displayName: c.displayName,
+    network: { hosts: ["github.com", "*.githubusercontent.com"] } },
   ".mcp.json": { mcpServers: { [name]: server("${CLAUDE_PLUGIN_ROOT}") } },
   ".claude-plugin/marketplace.json": { name: `${name}-dev`, owner: { name: c.author.name },
+    metadata: { description: `Development marketplace for ${c.displayName}` },
     plugins: [{ name, source: "./", description: c.description }] },
   // Codex marketplace (this repo as a one-plugin marketplace)
   ".agents/plugins/marketplace.json": { name: `${name}-dev`, interface: { displayName: c.displayName },

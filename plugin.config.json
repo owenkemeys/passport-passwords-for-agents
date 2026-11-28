@@ -1,6 +1,6 @@
 {
   "displayName": "Passport Passwords for Agents",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Fill logins from your Passport Prime into your agent's browser. The Prime stays plugged into your own computer; you tap Release on it for every fill.",
   "author": { "name": "Owen Kemeys", "url": "https://github.com/owenkemeys" },
   "repository": "https://github.com/owenkemeys/passport-passwords-for-agents",

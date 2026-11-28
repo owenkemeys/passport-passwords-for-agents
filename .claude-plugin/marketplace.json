@@ -3,6 +3,9 @@
   "owner": {
     "name": "Owen Kemeys"
   },
+  "metadata": {
+    "description": "Development marketplace for Passport Passwords for Agents"
+  },
   "plugins": [
     {
       "name": "passport-passwords-for-agents",
