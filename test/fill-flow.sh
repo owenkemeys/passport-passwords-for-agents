@@ -75,3 +75,38 @@ grep -q "^fill: filled" "$W/mcp.out" || fail "MCP fill"
 grep -q "username field: 17 characters; password field: 24 characters" "$W/mcp.out" || fail "MCP field lengths"
 grep -q "not-a-real-password" "$W/mcp.out" && fail "the password value was printed"
 echo "ok: over MCP, fill refused without user_confirmed_at_prime, then opened, filled and submitted with it"
+
+# A slow tap: the host gives a tool call about 60 s, so fill must return while the user is still deciding
+# and pick the same request up on the next call, without clicking (and prompting the Prime) twice.
+kill "$standin"; wait "$standin" 2>/dev/null || true
+rm -f "$PPA_DATA/serve.log"
+node "$here/test/standin-bridge.mjs" 18089 19877 "$PPA_DATA/serve.log" slow:5000 & standin=$!
+sleep 0.5
+PPA_MCP_WAIT_MS=3000 node --input-type=module - "$ppa" > "$W/mcp2.out" <<'JS'
+import { spawn } from "node:child_process";
+import readline from "node:readline";
+const p = spawn("node", [process.argv[2], "mcp"], { stdio: ["pipe", "pipe", "inherit"] });
+const rl = readline.createInterface({ input: p.stdout });
+const waiting = new Map();
+rl.on("line", (l) => { const m = JSON.parse(l); waiting.get(m.id)?.(m); });
+let n = 0;
+const rpc = (method, params) => new Promise((resolve) => { const id = ++n; waiting.set(id, resolve); p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n"); });
+const tool = async (name, args) => { const t = Date.now(); const r = (await rpc("tools/call", { name, arguments: args })).result; return [r.content[0].text, ((Date.now() - t) / 1000).toFixed(1)]; };
+await rpc("initialize", { protocolVersion: "2025-06-18" });
+const url = "http://127.0.0.1:18089/";
+await tool("foundation_prime_open", { url });
+const ask = { url, submit: true, user_confirmed_at_prime: true };
+const [first, t1] = await tool("foundation_prime_fill", ask);
+console.log(`first call returned after ${t1} s:\n${first}`);
+const [second, t2] = await tool("foundation_prime_fill", ask);
+console.log(`second call returned after ${t2} s:\n${second}`);
+p.kill();
+JS
+cat "$W/mcp2.out"
+grep -q "^first call returned after [0-5]\.[0-9] s" "$W/mcp2.out" || fail "slow fill did not return early"
+grep -q "fill: still waiting .* tap Release on the Prime" "$W/mcp2.out" || fail "no still-waiting message"
+grep -q "picked up the fill already waiting for the Release tap" "$W/mcp2.out" || fail "second call did not pick the request up"
+grep -q "^fill: filled" "$W/mcp2.out" || fail "second call not filled"
+grep -q "submitted; the page is now http://127.0.0.1:18089/done" "$W/mcp2.out" || fail "second call did not submit"
+[ "$(grep -c "(release_credential) sent to Passport" "$PPA_DATA/serve.log")" = 1 ] || fail "the Prime was asked more than once"
+echo "ok: a slow tap returns early, the next call picks the same request up, and the Prime was asked once"

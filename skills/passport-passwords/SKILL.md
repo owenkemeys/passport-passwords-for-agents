@@ -34,6 +34,18 @@ not a supported path. So open the login page with `open` and fill it with `fill`
 from that page (`fill --submit` submits it; the page stays open in that Chromium, reachable over
 DevTools on 127.0.0.1:9222).
 
+## Calls that wait for the user
+
+An agent host usually cuts a tool call off after about 60 s, and the user may take longer than that
+to tap. So through MCP, `serve` and `fill` give up waiting after about 40 s and say so: the Allow or
+Release prompt is still open on the Prime and the bridge keeps running. After `serve` says it is
+still waiting, run `status` until it says connected (or call `serve` again). After `fill` says
+it is still waiting, call `fill` again with the same url: it picks up the request already pending in
+the page and does **not** click again, so the user is not asked twice. Don't start over, and don't
+tell the user it failed. `invite` and `serve` first check that the helper answers (about 12 s at most)
+and say why when it doesn't: nothing was started and nothing was shown on the Prime. On the command
+line there is no such cut-off (`serve` 90 s, `fill` 160 s).
+
 ## Rules
 
 - Never trigger anything that makes the Prime show a prompt (`invite`, `serve`, a fill) until the

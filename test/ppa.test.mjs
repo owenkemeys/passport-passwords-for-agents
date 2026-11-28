@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import net from "node:net";
+import readline from "node:readline";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import zlib from "node:zlib";
-import { INSTRUCTIONS, TOOLS, findChromium, bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
+import { INSTRUCTIONS, TOOLS, findChromium, gate, reach, bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
 
 const ppa = path.resolve("skills/passport-passwords/scripts/ppa.mjs");
 const releases = JSON.parse(fs.readFileSync("releases.json", "utf8"));
@@ -232,7 +234,7 @@ test("the MCP instructions carry the rules, the order, and where the password la
     /goes from the Prime into the login page inside that Chromium, and nowhere else/,
     /does not replace or change any browser/, /will NOT fill a page in your own desktop browser/,
     /user_confirmed_at_prime: true/, /Passwords app open/, /about 5 minutes/, /Never read a filled password field back/,
-    /Never ask for a password, PIN, seed or key in chat/, /bridge\.state/, /Rejected/, /Open Passwords on Prime/,
+    /Never ask for a password, PIN, seed or key in chat/, /about 40 s at most/, /call fill again with the same url/, /never clicks twice/, /bridge\.state/, /Rejected/, /Open Passwords on Prime/,
   ]) assert.match(text, re);
   // every tool the instructions name exists
   for (const n of text.match(/foundation_prime_\w+/g)) assert.ok(TOOLS.some((t) => t[0] === n), n);
@@ -252,6 +254,44 @@ test("a Chromium is found from PPA_BROWSER or Playwright's download, newest firs
   assert.equal(findChromium({ PPA_BROWSER: old }, home), old);
   assert.equal(findChromium({ PLAYWRIGHT_BROWSERS_PATH: path.join(home, "nowhere"), PPA_BROWSER: path.join(home, "missing") }, home), null);
   if (!onPath) assert.equal(findChromium({}, tmp("ppa-empty-")), null);
+});
+
+test("a dead tailnet path is reported in seconds, with the reason, before anything is started", async () => {
+  const server = net.createServer((c) => c.destroy());
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address();
+  await reach("laptop", "127.0.0.1", 3000, port); // answers: no error
+  await new Promise((r) => server.close(r));
+  const t = Date.now();
+  await assert.rejects(reach("laptop", "127.0.0.1", 2500, port), /laptop \(127\.0\.0\.1:\d+\) did not answer within 3 s \(ECONNREFUSED\)\. Nothing was started and nothing was shown on the Prime\..*helper isn't running.*asleep or offline.*stale/);
+  assert.ok(Date.now() - t < 5000);
+});
+
+test("through MCP, the steps that wait for the user are held to a budget well under a host's 60 s", () => {
+  const g = gate({ user_confirmed_at_prime: true });
+  assert.equal(g.confirmedAtPrime, true);
+  assert.ok(g.budgetMs > 0 && g.budgetMs <= 45000, `budget ${g.budgetMs}`);
+  assert.equal(gate({ user_confirmed_at_prime: true }, { submit: true }).submit, true);
+});
+
+test("a tool still busy at the reply limit answers with where to look, and carries on", async () => {
+  const data = tmp("ppa-data-");
+  const slow = path.join(data, "slow-chromium");
+  fs.writeFileSync(slow, "#!/bin/sh\nsleep 30\n", { mode: 0o755 });
+  const p = spawn("node", [ppa, "mcp"], { env: { ...process.env, PPA_DATA: data, PPA_BROWSER: slow, PPA_MCP_REPLY_LIMIT_MS: "1500", PPA_DEVTOOLS_PORT: "19333" }, stdio: ["pipe", "pipe", "inherit"] });
+  try {
+    const rl = readline.createInterface({ input: p.stdout });
+    const reply = new Promise((resolve) => rl.on("line", (l) => { const m = JSON.parse(l); if (m.id === 2) resolve(m); }));
+    const t = Date.now();
+    p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "foundation_prime_browser", arguments: {} } }) + "\n");
+    const m = await reply;
+    assert.ok(Date.now() - t < 4000, `took ${Date.now() - t} ms`);
+    assert.equal(m.result.isError, true);
+    assert.match(m.result.content[0].text, /foundation_prime_browser is still running after 2 s and carries on in the background\. Run foundation_prime_status/);
+  } finally {
+    p.kill();
+    try { process.kill(Number(fs.readFileSync(path.join(data, "browser.pid"), "utf8"))); } catch {}
+  }
 });
 
 test("no compiled files or secrets in the package", () => {

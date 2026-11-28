@@ -3,7 +3,8 @@
 // Test stand-ins for test/fill-flow.sh, on loopback only: a login page, and a bridge that answers
 // the extension like the Passwords app would, with one made-up login and no Prime. It logs like the
 // real bridge, so `fill` can time the click against it.
-//   node standin-bridge.mjs PAGE_PORT BRIDGE_PORT LOG [app-closed]
+//   node standin-bridge.mjs PAGE_PORT BRIDGE_PORT LOG [app-closed | slow:MS]
+// With slow:MS it holds back the release_credential answer for MS ms, like a user slow to tap Release.
 // With app-closed it answers every request the way the bridge does when the Passwords app is closed.
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -81,7 +82,9 @@ bridge.on("upgrade", (req, socket) => {
       log(`request ${req.id} (${req.method}) sent to Passport`);
       const reply = answer(req);
       if (reply.error) log(`request ${req.id} failed: ${reply.error.message}`);
-      socket.write(frame(JSON.stringify({ id: req.id, ...reply })));
+      const send = () => socket.write(frame(JSON.stringify({ id: req.id, ...reply })));
+      if (mode?.startsWith("slow:") && req.method === "release_credential") setTimeout(send, Number(mode.slice(5)));
+      else send();
     }
   });
   socket.on("error", () => {});

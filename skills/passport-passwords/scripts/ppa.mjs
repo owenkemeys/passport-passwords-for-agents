@@ -41,7 +41,7 @@ const files = () => {
     paired: path.join(d, "paired"), qr: path.join(d, "pairing-qr.png"),
     inviteLog: path.join(d, "invite.log"), invitePid: path.join(d, "invite.pid"), ext: path.join(d, "extension"),
     serveLog: path.join(d, "serve.log"), servePid: path.join(d, "serve.pid"), browserPid: path.join(d, "browser.pid"),
-    profile: path.join(d, "chrome-profile") };
+    fillPending: path.join(d, "fill-pending.json"), profile: path.join(d, "chrome-profile") };
 };
 
 // Chrome's ID for an unpacked extension: SHA-256 of its absolute path, first 32 hex digits as a-p.
@@ -275,6 +275,23 @@ function invitePid(f) {
   } catch { return null; }
 }
 
+// Can this computer open a TCP connection to the helper on the device? The bridge itself would wait on a
+// dead tailnet path with no timeout and no log, so ask first and say why when it fails.
+export function reach(device, host, limitMs = 12000, port = PORT) {
+  const end = Date.now() + limitMs;
+  const once = (ms) => new Promise((resolve) => {
+    const sock = net.connect({ host, port, timeout: ms });
+    sock.on("connect", () => { sock.destroy(); resolve(null); });
+    sock.on("timeout", () => { sock.destroy(); resolve("no answer"); });
+    sock.on("error", (e) => resolve(e.code || e.message));
+  });
+  return (async () => {
+    let why;
+    do { why = await once(Math.max(1000, Math.min(6000, end - Date.now()))); if (!why) return; if (Date.now() < end) await sleep(1000); } while (Date.now() < end);
+    throw new Error(`${device} (${host}:${port}) did not answer within ${Math.round(limitMs / 1000)} s (${why}). Nothing was started and nothing was shown on the Prime. Either the helper isn't running on ${device} (ask the user to start it: helper-command), ${device} is asleep or offline, or this computer's Tailscale path to it has gone stale (for example after this computer was paused): wait a minute and try again, or run check ${device}.`);
+  })();
+}
+
 function stopInvite(f) {
   const pid = invitePid(f);
   if (pid) process.kill(pid, "SIGTERM");
@@ -308,8 +325,9 @@ async function invite(device, opts) {
   needBridge(f);
   if (!fs.existsSync(f.state)) throw new Error("no identity yet: run init first");
   const host = address(device);
+  const started = Date.now();
+  await reach(device, host);
   stopInvite(f); // one code at a time; an older one is void
-  fs.rmSync(f.paired, { force: true });
   const log = fs.openSync(f.inviteLog, "w", 0o600);
   const p = spawn(f.bridge, ["--state", f.state, "--connect", `${host}:${PORT}`, "invite", "--qr-png", f.qr],
     { detached: true, stdio: ["ignore", log, log] });
@@ -317,11 +335,16 @@ async function invite(device, opts) {
   fs.writeFileSync(f.invitePid, String(p.pid));
   p.unref();
   const read = () => fs.readFileSync(f.inviteLog, "utf8");
-  for (let t = 0; !/Pairing QR written/.test(read()); t++) {
+  const limit = opts.budgetMs ?? 60000;
+  while (!/Pairing QR written/.test(read())) {
     if (p.exitCode !== null) throw new Error(`invite failed:\n${read().trim()}`);
-    if (t > 300) { stopInvite(f); throw new Error(`no pairing code after 60 s:\n${read().trim()}`); }
+    if (Date.now() - started > limit) {
+      stopInvite(f);
+      throw new Error(`no pairing code after ${Math.round((Date.now() - started) / 1000)} s, so the invite was stopped and nothing was shown on the Prime. ${read().trim() ? `The bridge said:\n${read().trim()}` : `The bridge connected to nothing (its log is empty): the helper on ${device} may be stuck; check ${device}, then try again.`}`);
+    }
     await sleep(200);
   }
+  fs.rmSync(f.paired, { force: true }); // a new pairing is under way; an invite that never got this far leaves the old one standing
   const me = /This computer is .*/.exec(read());
   return [
     `The helper on ${device} has been asked to open the code in a browser there, on the screen next to the Prime.`,
@@ -382,40 +405,53 @@ function portOpen(hostPort) {
 // Starts the bridge in the background and returns once it is connected to the Prime with access to
 // the Passwords app (a second or so; the first time, after the user taps Allow on the Prime). It
 // keeps running for fills until `stop`. A running bridge is reused.
-async function serve(device, opts) {
+// Starts the bridge (or finds it running) and waits for it to connect to the Prime, but never longer than
+// the budget (an MCP host gives a tool call about 60 s). Returns { connected, message }. A bridge that is
+// still waiting for the user's Allow tap keeps running; ask again or run status.
+async function serveStart(device, opts) {
   needPrimeOk(opts);
   const f = files();
-  if (process.env.PPA_BRIDGE_EXTERNAL === "1") return `using the bridge already on ws://${BRIDGE_WS} (PPA_BRIDGE_EXTERNAL=1)`;
+  const began = Date.now();
+  const budget = opts.budgetMs ?? 90000;
+  if (process.env.PPA_BRIDGE_EXTERNAL === "1") return { connected: true, message: `using the bridge already on ws://${BRIDGE_WS} (PPA_BRIDGE_EXTERNAL=1)` };
+  let p = null;
   const running = bridgePid(f);
-  if (running) return `the bridge is already serving (pid ${running}): ${bridgeLogState(fs.readFileSync(f.serveLog, "utf8"))}`;
-  if (!device) throw new Error("the bridge isn't running: pass the device the Prime is plugged into (see devices)");
-  needBridge(f);
-  if (!fs.existsSync(f.state)) throw new Error("no identity yet: run init first");
-  if (await portOpen(BRIDGE_WS)) throw new Error(`${BRIDGE_WS} is taken by another program. Stop it (or an old bridge from an earlier run), then try again.`);
-  stopInvite(f); // it would hold the helper's connection
-  const origin = `chrome-extension://${unpackedExtensionId(f.ext)}`;
-  const log = fs.openSync(f.serveLog, "w", 0o600);
-  const p = spawn(f.bridge, ["--state", f.state, "--connect", `${address(device)}:${PORT}`, "serve", "--listen", BRIDGE_WS, "--allowed-origin", origin],
-    { detached: true, stdio: ["ignore", log, log] });
-  fs.closeSync(log);
-  fs.writeFileSync(f.servePid, String(p.pid));
-  p.unref();
+  if (!running) {
+    if (!device) throw new Error("the bridge isn't running: pass the device the Prime is plugged into (see devices)");
+    needBridge(f);
+    if (!fs.existsSync(f.state)) throw new Error("no identity yet: run init first");
+    if (await portOpen(BRIDGE_WS)) throw new Error(`${BRIDGE_WS} is taken by another program. Stop it (or an old bridge from an earlier run), then try again.`);
+    const host = address(device);
+    await reach(device, host);
+    stopInvite(f); // it would hold the helper's connection
+    const origin = `chrome-extension://${unpackedExtensionId(f.ext)}`;
+    const log = fs.openSync(f.serveLog, "w", 0o600);
+    p = spawn(f.bridge, ["--state", f.state, "--connect", `${host}:${PORT}`, "serve", "--listen", BRIDGE_WS, "--allowed-origin", origin],
+      { detached: true, stdio: ["ignore", log, log] });
+    fs.closeSync(log);
+    fs.writeFileSync(f.servePid, String(p.pid));
+    p.unref();
+  }
   const read = () => fs.readFileSync(f.serveLog, "utf8");
   const started = Date.now();
   for (let asked = false; ; await sleep(100)) {
     const log = read();
-    if (p.exitCode !== null || p.signalCode !== null) { fs.rmSync(f.servePid, { force: true }); throw new Error(`the bridge stopped:\n${log.trim()}`); }
-    if (/connected, with access to the Passwords app/.test(log)) return `the bridge is serving on ws://${BRIDGE_WS} and connected to the Prime, with access to the Passwords app (${Date.now() - started} ms). Run fill next.`;
+    if (p ? (p.exitCode !== null || p.signalCode !== null) : !bridgePid(f)) { fs.rmSync(f.servePid, { force: true }); throw new Error(`the bridge stopped:\n${log.trim()}`); }
+    if (/connected, with access to the Passwords app/.test(log) && !/session ended|is gone; connecting again/.test(log.split(/connected, with access to the Passwords app/).pop())) {
+      return { connected: true, message: `the bridge is serving on ws://${BRIDGE_WS} and connected to the Prime, with access to the Passwords app (${Date.now() - started} ms). Run fill next.` };
+    }
     const unreached = /Passport not reached yet: (.*)/.exec(log);
     if (unreached) { stopBridge(f); throw new Error(`the bridge could not reach the Prime: ${unreached[1]}. Check the helper with check ${device}, and that the Prime is plugged in and unlocked.`); }
     if (!asked && /asking Passport for access/.test(log)) asked = true;
-    if (Date.now() - started > 90000) {
-      return asked
-        ? "the bridge is waiting for the user to tap Allow for this computer on the Prime. Run status to see when it is connected."
-        : `the bridge has not connected after 90 s. It keeps trying; run status, or stop.\n${log.trim()}`;
+    if (Date.now() - began > budget) {
+      const waited = Math.round((Date.now() - began) / 1000);
+      return { connected: false, message: asked || /asking Passport for access/.test(log)
+        ? `still waiting after ${waited} s for the user to tap Allow for this computer on the Prime (the prompt lapses after about 5 minutes). The bridge keeps running. Run status to see when it is connected (or call serve again), then fill.`
+        : `the bridge has not connected after ${waited} s. It keeps trying; run status, or stop.\n${log.trim()}` };
     }
   }
 }
+async function serve(device, opts) { return (await serveStart(device, opts)).message; }
 
 function stopBridge(f) {
   const pid = bridgePid(f);
@@ -587,6 +623,18 @@ async function browser() {
 const FILL_DONE = ["Filled", "No saved login", "Rejected", "Timed out", "Unlock Passport", "Try again", "Choose account",
   "Pair device", "Reconnect USB", "Try repair", "Open Passwords on Prime", "Failed"];
 
+const PENDING_LABEL = "Approve on Passport...";
+function readPending(f, url) {
+  try {
+    const m = JSON.parse(fs.readFileSync(f.fillPending, "utf8"));
+    return m.url === url && Date.now() - m.clickedAt < 600000 ? m : null;
+  } catch { return null; }
+}
+function findAnyButton(node, labels) {
+  for (const l of labels) { const hit = findButton(node, l); if (hit) return hit; }
+  return null;
+}
+
 // Finds a button by its label anywhere in the page, inside closed shadow roots too (DevTools sees them).
 function findButton(node, label) {
   if (node.nodeName === "BUTTON" && (node.children || []).some((c) => c.nodeType === 3 && c.nodeValue.trim() === label)) return node;
@@ -630,33 +678,52 @@ async function fill(url, device, opts) {
   // Both are no-ops when already up, which they should be: run browser, then serve, before fill.
   if (!(await devtools())) await browser(); // `browser` (or `open`) should have run before the ask
   steps.push(`browser ready ${Date.now() - t0} ms`);
-  const served = await serve(device, opts);
-  if (!/serving|already serving|PPA_BRIDGE_EXTERNAL/.test(served)) throw new Error(served);
+  const budget = opts.budgetMs ?? 160000;
+  const served = await serveStart(device, { ...opts, budgetMs: Math.max(0, budget - (Date.now() - t0)) });
+  if (!served.connected) return served.message;
   steps.push(`bridge ready ${Date.now() - t0} ms`);
   const cdp = await cdpConnect((await devtools()).webSocketDebuggerUrl);
   try {
     const { page, reused } = await tabFor(cdp, url);
     steps.push(reused ? `page already open ${Date.now() - t0} ms` : `page loaded ${Date.now() - t0} ms (run open first to have it ready)`);
-    const button = await fillButton(page);
+    // A fill that outlasted the host's call limit is still pending in the page: pick it up, never click twice.
+    const pending = readPending(f, url);
+    const resumed = pending && findAnyButton((await page.tab("DOM.getDocument", { depth: -1, pierce: true })).root, [PENDING_LABEL, ...FILL_DONE]);
+    const button = resumed || await fillButton(page);
     if (!button) throw new Error(`no Fill with Passport button on ${url}: the page has no password field the extension recognises, or the extension isn't loaded (run browser)`);
-    await page.tab("DOM.scrollIntoViewIfNeeded", { nodeId: button.nodeId }).catch(() => {});
-    const { model } = await page.tab("DOM.getBoxModel", { nodeId: button.nodeId });
-    const q = model.border, x = (q[0] + q[4]) / 2, y = (q[1] + q[5]) / 2;
     const { object } = await page.tab("DOM.resolveNode", { nodeId: button.nodeId });
     const label = async () => (await page.tab("Runtime.callFunctionOn", { objectId: object.objectId, functionDeclaration: "function () { return this.textContent; }", returnByValue: true })).result.value;
-    const click = Date.now();
-    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
-      await page.tab("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? "none" : "left", clickCount: 1 });
+    let click = Date.now();
+    if (resumed) {
+      click = pending.clickedAt;
+      steps.push("picked up the fill already waiting for the Release tap");
+    } else {
+      await page.tab("DOM.scrollIntoViewIfNeeded", { nodeId: button.nodeId }).catch(() => {});
+      const { model } = await page.tab("DOM.getBoxModel", { nodeId: button.nodeId });
+      const q = model.border, x = (q[0] + q[4]) / 2, y = (q[1] + q[5]) / 2;
+      click = Date.now();
+      for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+        await page.tab("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? "none" : "left", clickCount: 1 });
+      }
     }
-    let result = null, waited = false;
-    while (!result && Date.now() - click < 160000) {
+    let result = null, waited = !!resumed, still = false;
+    const until = resumed ? Date.now() + Math.max(0, budget - (Date.now() - t0)) : t0 + budget;
+    while (!result) {
       const now = await label();
       if (FILL_DONE.includes(now)) result = now;
       else if (now !== "Fill with Passport") waited = true;
       else if (waited) result = "Failed";
       else if (Date.now() - click > 3000) throw new Error("the click did not start a fill: the button did not change");
-      if (!result) await sleep(50);
+      if (result) break;
+      if (Date.now() > until || Date.now() - click > 300000) { still = true; break; }
+      await sleep(50);
     }
+    if (still) {
+      fs.writeFileSync(f.fillPending, JSON.stringify({ url, clickedAt: click }), { mode: 0o600 });
+      return [`fill: still waiting after ${Math.round((Date.now() - click) / 1000)} s for the user to tap Release on the Prime (the prompt lapses after about 5 minutes).`,
+        "The request is still pending in the page. Call fill again with the same url: it picks that request up and does not click again, so the user need not start over."].join("\n");
+    }
+    fs.rmSync(f.fillPending, { force: true });
     const done = Date.now();
     // Timings from the bridge's own log, when this script runs it
     const events = fs.existsSync(f.serveLog) ? bridgeEvents(fs.readFileSync(f.serveLog, "utf8"), click) : [];
@@ -680,7 +747,7 @@ async function fill(url, device, opts) {
         out.push(`submitted; the page is now ${await page.evaluate("location.origin + location.pathname")}`);
       }
     } else if (failed) out.push(`the bridge says: ${failed.text.replace(/^request \S+ failed: /, "")}`);
-    out.push(`timings: ${steps.join(", ")}, clicked ${click - t0} ms`);
+    out.push(`timings: ${steps.join(", ")}${resumed ? " (clicked in the earlier call)" : `, clicked ${click - t0} ms`}`);
     if (first) out.push(`click to the first request leaving the bridge: ${first.at - click} ms`);
     if (release) out.push(`click to the release request leaving the bridge for the Prime: ${release.at - click} ms`);
     out.push(`click to the end (the user's tap included): ${((done - click) / 1000).toFixed(1)} s`);
@@ -693,12 +760,16 @@ async function fill(url, device, opts) {
 
 const CONFIRM = { type: "boolean", description: "Must be true. Set it only after the user has told you they are at the Prime, unlocked. The tool refuses otherwise." };
 
+const MCP_WAIT_MS = Number(process.env.PPA_MCP_WAIT_MS) || 40000;
+const MCP_REPLY_LIMIT_MS = Number(process.env.PPA_MCP_REPLY_LIMIT_MS) || 52000;
+
 // The MCP form of --confirmed-at-prime: the caller must pass the real boolean true.
 export function gate(args, extra = {}) {
   if (args.user_confirmed_at_prime !== true) {
     throw new Error("refused: this step makes the Prime show a prompt that times out after about 5 minutes. Ask the user to go to the Prime (unlocked, Passwords app open) and to tell you when they are there. Only then call this tool again with user_confirmed_at_prime set to true.");
   }
-  return { confirmedAtPrime: true, ...extra };
+  // A host gives a tool call about 60 s; whatever waits for the user returns before that and is asked again.
+  return { confirmedAtPrime: true, budgetMs: MCP_WAIT_MS, ...extra };
 }
 
 export const TOOLS = [
@@ -712,9 +783,9 @@ export const TOOLS = [
   ["foundation_prime_open", "Open a login page in the plugin's browser ahead of a fill and check it has the Fill with Passport button. Never prompts the Prime.", { url: { type: "string" } }, (a) => openPage(a.url)],
   // The tools below make the Prime show a prompt (Allow or Release), which lapses after about 5 minutes.
   // They refuse unless the caller passes user_confirmed_at_prime: true.
-  ["foundation_prime_invite", "PROMPTS THE PRIME. Pair this computer with the Prime: the helper opens a QR code in a browser on the user's computer, and the user scans it with the Prime (Settings > Quantum Link > Connect new peer > Scan a code). Returns at once; run foundation_prime_status until it says paired. Refuses unless user_confirmed_at_prime is true: only pass true after the user said they are at the Prime. The pairing code lapses after 10 minutes.", { device: { type: "string", description: "Tailscale device the Prime is plugged into (see foundation_prime_devices)" }, user_confirmed_at_prime: CONFIRM }, (a) => invite(a.device, gate(a)), ["device"]],
-  ["foundation_prime_serve", "PROMPTS THE PRIME. Start the bridge in the background and connect to the Prime; the first time ever, the Prime asks the user to Allow this computer (times out after about 5 minutes). Returns once connected. Do foundation_prime_browser and foundation_prime_open first. Refuses unless user_confirmed_at_prime is true: only pass true after the user said they are at the Prime, unlocked, with the Passwords app open.", { device: { type: "string", description: "Tailscale device the Prime is plugged into" }, user_confirmed_at_prime: CONFIRM }, (a) => serve(a.device, gate(a)), ["device"]],
-  ["foundation_prime_fill", "PROMPTS THE PRIME. Click Fill with Passport on the login page in the plugin's own Chromium, so the Prime shows a Release prompt for that site (the user checks the site and taps Release; it times out after about 5 minutes). Waits for the tap. Returns only: filled or not, the username and password field lengths, and timings. Never returns the values, and never read the filled field back yourself. Needs the bridge running (foundation_prime_serve). Refuses unless user_confirmed_at_prime is true.", { url: { type: "string", description: "The login page's http(s) URL, as opened with foundation_prime_open" }, device: { type: "string", description: "Only needed if the bridge is not running yet" }, submit: { type: "boolean", description: "Submit the login form after a successful fill" }, user_confirmed_at_prime: CONFIRM }, (a) => fill(a.url, a.device, gate(a, { submit: a.submit === true })), ["url"]],
+  ["foundation_prime_invite", "PROMPTS THE PRIME. Pair this computer with the Prime: the helper opens a QR code in a browser on the user's computer, and the user scans it with the Prime (Settings > Quantum Link > Connect new peer > Scan a code). Returns within seconds, once the code is showing (or says why it could not reach the helper); then run foundation_prime_status until it says paired. Refuses unless user_confirmed_at_prime is true: only pass true after the user said they are at the Prime. The pairing code lapses after 10 minutes.", { device: { type: "string", description: "Tailscale device the Prime is plugged into (see foundation_prime_devices)" }, user_confirmed_at_prime: CONFIRM }, (a) => invite(a.device, gate(a)), ["device"]],
+  ["foundation_prime_serve", "PROMPTS THE PRIME. Start the bridge in the background and connect to the Prime; the first time ever, the Prime asks the user to Allow this computer (times out after about 5 minutes). Returns once connected, or after about 40 s saying it is still waiting for the user's Allow tap (the bridge keeps running): then run foundation_prime_status until it says connected, or call serve again. Do foundation_prime_browser and foundation_prime_open first. Refuses unless user_confirmed_at_prime is true: only pass true after the user said they are at the Prime, unlocked, with the Passwords app open.", { device: { type: "string", description: "Tailscale device the Prime is plugged into" }, user_confirmed_at_prime: CONFIRM }, (a) => serve(a.device, gate(a)), ["device"]],
+  ["foundation_prime_fill", "PROMPTS THE PRIME. Click Fill with Passport on the login page in the plugin's own Chromium, so the Prime shows a Release prompt for that site (the user checks the site and taps Release; it times out after about 5 minutes). Waits for the tap, but returns after about 40 s with \"still waiting\" if the user hasn't tapped yet: then call fill again with the same url, which picks up the same request and does not click again. Returns only: filled or not, the username and password field lengths, and timings. Never returns the values, and never read the filled field back yourself. Needs the bridge running (foundation_prime_serve). Refuses unless user_confirmed_at_prime is true.", { url: { type: "string", description: "The login page's http(s) URL, as opened with foundation_prime_open" }, device: { type: "string", description: "Only needed if the bridge is not running yet" }, submit: { type: "boolean", description: "Submit the login form after a successful fill" }, user_confirmed_at_prime: CONFIRM }, (a) => fill(a.url, a.device, gate(a, { submit: a.submit === true })), ["url"]],
   ["foundation_prime_stop", "Stop the bridge and the plugin's Chromium. Never prompts the Prime.", {}, () => stop()],
   ["foundation_prime_dial_test", "Echo one record through the helper started in test mode. Never prompts the Prime.", { device: { type: "string" } }, (a) => dialTest(a.device)],
 ];
@@ -735,9 +806,9 @@ RULES: Never call foundation_prime_invite, foundation_prime_serve or foundation_
 
 SETUP, once: foundation_prime_status; foundation_prime_install; foundation_prime_init with a short name; foundation_prime_devices (which device has the Prime); foundation_prime_helper_command for that device (the user pastes it on their computer to start the USB helper); foundation_prime_check, then foundation_prime_dial_test; then, with the user at the Prime, foundation_prime_invite and poll foundation_prime_status until paired. The page the helper opens on the user's computer shows the QR code to scan, and the QID there should match the one invite returns.
 
-EACH LOGIN, before asking the user anything: foundation_prime_status (run install again if it says the bridge is out of date), foundation_prime_check, foundation_prime_browser, foundation_prime_open with the login URL. Then ask the user to be at the Prime with the Passwords app open and tell you when they are. Then foundation_prime_serve (starts the bridge and connects; the first time the user taps Allow) and foundation_prime_fill. When finished, foundation_prime_stop.
+EACH LOGIN, before asking the user anything: foundation_prime_status (run install again if it says the bridge is out of date), foundation_prime_check, foundation_prime_browser, foundation_prime_open with the login URL. Then ask the user to be at the Prime with the Passwords app open and tell you when they are. Then foundation_prime_serve (starts the bridge and connects; the first time the user taps Allow) and foundation_prime_fill. Calls return after about 40 s at most: if serve or fill says it is still waiting for the user's tap, call foundation_prime_status (serve) or call fill again with the same url (it picks the same request up and never clicks twice); do not start over. When finished, foundation_prime_stop.
 
-WHEN IT FAILS: "Open Passwords on Prime" means the Passwords app is not open on the Prime: ask the user to open it, then call fill again (nothing to restart). "Reconnect USB" or serve cannot reach the Prime: the helper stopped, the cable, or the Prime is locked; check it with foundation_prime_check.`;
+WHEN IT FAILS: "Open Passwords on Prime" means the Passwords app is not open on the Prime: ask the user to open it, then call fill again (nothing to restart). "did not answer within ... s" from invite or serve means the helper on the user's computer is not running, that computer is asleep, or the tailnet path is stale: foundation_prime_check, wait a minute, try again; nothing was shown on the Prime. "Reconnect USB" or serve cannot reach the Prime: the helper stopped, the cable, or the Prime is locked; check it with foundation_prime_check.`;
 
 function mcp() {
   const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");
@@ -760,7 +831,11 @@ function mcp() {
         const tool = TOOLS.find((t) => t[0] === params.name);
         if (!tool) throw new Error(`unknown tool ${params.name}`);
         try {
-          const text = await tool[3](params.arguments || {});
+          // Whatever a tool is still doing at the limit carries on; the caller is told to look at status.
+          const slow = Symbol();
+          let timer;
+          const text = await Promise.race([tool[3](params.arguments || {}), new Promise((r) => { timer = setTimeout(r, MCP_REPLY_LIMIT_MS, slow); })]).finally(() => clearTimeout(timer));
+          if (text === slow) return send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: `${tool[0]} is still running after ${Math.round(MCP_REPLY_LIMIT_MS / 1000)} s and carries on in the background. Run foundation_prime_status to see where things stand before trying again.` }], isError: true } });
           return send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } });
         } catch (e) {
           return send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: e.message }], isError: true } });
