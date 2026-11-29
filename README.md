@@ -39,11 +39,15 @@ an open question.
   page that reacted, for example "wrong password", is not submitted again. The agent confirms the
   result from the page summary the plugin returns (address, title, heading, short visible text,
   whether a password field still shows), never by inspecting the window itself.
-- **The helper is the agent's job.** The user pastes one setup line per Windows account, once.
-  After that, the helper starts at every sign-in from a shortcut in the user's Startup folder. When
-  it is missing or stopped (a restart before sign-in, a new Windows account, an update), the agent
-  diagnoses it with `check`, passes on its reason, and gives the same setup line again, which is
-  safe to re-run. No Windows service, no admin, no other way of starting it.
+- **The helper is a tray app the user can see.** The user pastes one setup line per Windows account,
+  once. It installs **Passport Prime Helper**, adds it to the Start menu and starts it. Its tray icon
+  shows whether the Prime is plugged in and whether the agent is connected; its menu has "Start with
+  Windows" (off unless the user ticks it), Open log and Quit. Nothing runs hidden and nothing starts
+  at sign-in unless the user chooses it. When the agent can't reach it, `check` says why, and the
+  agent asks the user to start the app, or gives the same setup line again if the app is missing,
+  old or won't start. No Windows service, no admin, no other way of starting it. Bluetooth to the
+  Prime is planned; the earlier Prime Bridge Bluetooth code is parked in the helper repository's
+  `tray/parked-bluetooth/` and not built.
 - **Platforms.** The agent's computer is Linux only (x86_64, aarch64). The user's computer is
   Windows x86_64 or Linux; on Linux the helper runs in a terminal while needed and does not start
   at sign-in. macOS is not supported on either side.
@@ -61,11 +65,12 @@ an open question.
 
 - On the agent's computer: `passwords-ql-bridge` for Linux x86_64 or aarch64, from the GitHub release
   in `plugin.config.json`. Every file is checked against the SHA-256 in `releases.json` first.
-- On your computer, only when you paste the command the agent gives you: `ql-usb-relay` and its
-  setup script from the same release, also checked against `releases.json`. They install into your
-  user folder. On Windows the helper runs in the background and starts at sign-in (a shortcut in
-  your Startup folder); `-Uninstall` on the same line removes it. No admin, no service, no firewall
-  change, no remote login.
+- On your computer, only when you paste the command the agent gives you: the Passport Prime Helper
+  tray app, the `ql-usb-relay` helper it runs, and their setup script, from the same release, also
+  checked against `releases.json`. They install into your user folder. On Windows the tray app is in
+  your Start menu and runs until you quit it; it starts with Windows only if you tick that in its
+  menu. `-Uninstall` on the same line removes it. No admin, no service, no firewall change, no
+  remote login.
 - Nothing is sent anywhere except over your own Tailscale network between those two computers.
   No telemetry. Passwords go from the Prime into the page, never through the chat.
 

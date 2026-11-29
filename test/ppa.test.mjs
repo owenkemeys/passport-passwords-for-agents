@@ -101,10 +101,10 @@ test("the agent asks the helper whether it can reach the Prime, and every answer
     [await ask("ql-usb-relay-status:error: no Passport Prime on USB"), /doesn't see the Passport Prime on USB\. Ask the user to plug the Prime into laptop and unlock it/],
     [await ask("ql-usb-relay-status:error: Passport Prime's USB interface stays busy (Busy)"), /another program holds it.*Ask the user to close it/],
     // the port answers but nothing is behind it: Tailscale's forward with no helper in the account in use
-    [await ask("close"), /no helper answered\. The helper is not running in the account signed in on laptop now.*switching to an account where it was never set up.*setup line from helper-command for laptop again, to run in the account signed in there now\. It is safe to run again/],
+    [await ask("close"), /no helper answered: Passport Prime Helper is not running in the account signed in on laptop now\. Ask the user to start Passport Prime Helper on laptop, the way they start any app there\. It is a tray app.*"Start with Windows".*setup line from helper-command for laptop again, to run in the account signed in there now\. It is safe to run again/],
     [await ask("silent", 800), /older version.*setup line from helper-command for laptop again.*safe to run again/],
     [await ask("ql-usb-relay-dial-test"), /test-mode helper.*without --test/],
-    [await probeHelper("127.0.0.1", 1, 2000), /not reachable \(ECONNREFUSED\).*asleep.*setup line/],
+    [await probeHelper("127.0.0.1", 1, 2000), /not reachable \(ECONNREFUSED\): Passport Prime Helper is not running on laptop.*asleep.*start Passport Prime Helper.*setup line/],
   ];
   for (const [r, re] of cases) {
     const text = helperProblem("laptop", r);
@@ -352,7 +352,7 @@ test("SKILL and the MCP instructions give the same helper repair and the same su
   const skill = fs.readFileSync("skills/passport-passwords/SKILL.md", "utf8").replace(/\s+/g, " ");
   for (const doc of [INSTRUCTIONS, skill]) {
     for (const re of [
-      /keeping (it|the helper) running is your job/i, /pass on (their|its) reason as (given|it gives it)/i,
+      /Passport Prime Helper/, /tray app/, /start Passport Prime Helper/, /"Start with Windows"/, /pass on (their|its) reason as (given|it gives it)/i,
       /wake .*sign in/, /plug in and unlock the Prime/, /setup line from `?helper-command`? again/, /safe to re-run/,
       /switch (or sign out of Windows )?accounts/, /([Nn]ever|Don't) start the helper (another|any other|some other) way/,
       /clicks the (page's )?visible login button once/,
@@ -401,14 +401,15 @@ test("a dead tailnet path is reported in seconds, with the reason, before anythi
   assert.ok(Date.now() - t < 5000);
 });
 
-test("when the helper doesn't answer, the agent is told the one repair: wake and sign in if offline, else the same setup line again", () => {
+test("when the helper doesn't answer, the agent is told the repair: wake and sign in if offline, start Passport Prime Helper, else the same setup line again", () => {
   const offline = unreachable("laptop", "100.64.0.9:19876", 20, 7, "no answer", false);
-  assert.match(offline, /sees laptop as offline: it is asleep or shut down, nobody has signed in to it since it started, or Tailscale isn't running there\. Ask the user to wake laptop, sign in, and check that Tailscale is connected there, then run check laptop again/);
+  assert.match(offline, /sees laptop as offline: it is asleep or shut down, nobody has signed in to it since it started, or Tailscale isn't running there\. Ask the user to wake laptop, sign in, check that Tailscale is connected there, and that Passport Prime Helper is running, then run check laptop again/);
   const online = unreachable("laptop", "100.64.0.9:19876", 20, 7, "no answer", true);
-  assert.match(online, /sees laptop as online, so the helper is not running in the account signed in there \(never set up in that account, or removed\)/);
+  assert.match(online, /sees laptop as online, so Passport Prime Helper is not running in the account signed in there \(not started since sign-in, quit, or never set up in that account\)/);
   for (const text of [offline, online, unreachable("laptop", "h:1", 20, 7, "no answer", null)]) {
     assert.match(text, /^laptop \(\S+\) did not answer within 20 s, after 7 tries \(no answer\)\. Nothing was started and nothing was shown on the Prime\./);
-    assert.match(text, /setup line from helper-command for laptop again, to run in the account signed in there now\. It is safe to run again: it updates the helper and starts it/);
+    assert.match(text, /Ask the user to start Passport Prime Helper on laptop, the way they start any app there/);
+    assert.match(text, /setup line from helper-command for laptop again, to run in the account signed in there now\. It is safe to run again: it installs or updates Passport Prime Helper and starts it/);
     // never a sysadmin chore for the user, and never "switch account"
     assert.doesNotMatch(text, /switch (to )?(another|the other|a different) account|services\.msc|Task Scheduler|Start-Process|Startup folder|regedit|admin/i);
   }

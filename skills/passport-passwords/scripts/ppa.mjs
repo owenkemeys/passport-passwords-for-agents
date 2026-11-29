@@ -168,9 +168,11 @@ export function probeHelper(host, port = PORT, ms = 15000) {
   });
 }
 
-// The one repair for a helper that is missing, stopped or old, whatever the reason (a new Windows account,
-// a removed Startup entry, an update): the same setup line, which is safe to run again.
-const SETUP_AGAIN = (device) => `Give the user the setup line from helper-command for ${device} again, to run in the account signed in there now. It is safe to run again: it updates the helper and starts it (on Windows it also starts by itself at every sign-in after that).`;
+// On the user's computer the helper is the Passport Prime Helper tray app. When it isn't running, the user
+// starts it the way they start any app there. When it's missing, old or won't start (a new Windows account,
+// an update): the same setup line, which is safe to run again and starts it.
+const START_APP = (device) => `Ask the user to start Passport Prime Helper on ${device}, the way they start any app there. It is a tray app: once it runs, its icon shows whether the Prime is plugged in and whether you are connected, and its menu has "Start with Windows" if they want it running all the time.`;
+const SETUP_AGAIN = (device) => `If it isn't installed there, won't start, or is an older version, give the user the setup line from helper-command for ${device} again, to run in the account signed in there now. It is safe to run again: it installs or updates Passport Prime Helper and starts it.`;
 
 // What a probe result means for the user, with the fix; null when the helper can reach the Prime.
 export function helperProblem(device, r) {
@@ -182,9 +184,9 @@ export function helperProblem(device, r) {
       if (/stays busy/.test(r.text)) return `The helper on ${device} can't use the Prime's USB link because another program holds it (another app talking to the Prime over USB, or a helper started by hand). Ask the user to close it, or restart ${device}. ${nothing}`;
       return `The helper on ${device} can't reach the Prime: ${r.text}. Ask the user to unplug and replug the Prime. ${nothing}`;
     case "test": return `The helper on ${device} is the test-mode helper (no USB). Have the user start it for real (helper-command without --test). ${nothing}`;
-    case "closed": return `${device} took the connection but no helper answered. The helper is not running in the account signed in on ${device} now: on Windows that happens after switching to an account where it was never set up. ${SETUP_AGAIN(device)} ${nothing}`;
-    case "silent": return `The helper on ${device} didn't answer the check: it is an older version. ${SETUP_AGAIN(device)} ${nothing}`;
-    default: return `${device}:${PORT} is not reachable (${r.text}): the helper is not running on ${device}, ${device} is asleep, or its Tailscale is off. ${SETUP_AGAIN(device)} ${nothing}`;
+    case "closed": return `${device} took the connection but no helper answered: Passport Prime Helper is not running in the account signed in on ${device} now. ${START_APP(device)} ${SETUP_AGAIN(device)} ${nothing}`;
+    case "silent": return `The helper on ${device} didn't answer the check: it is an older version. ${SETUP_AGAIN(device).replace(/^If it isn't installed there, won't start, or is an older version, g/, "G")} ${nothing}`;
+    default: return `${device}:${PORT} is not reachable (${r.text}): Passport Prime Helper is not running on ${device}, ${device} is asleep, or its Tailscale is off. ${START_APP(device)} ${SETUP_AGAIN(device)} ${nothing}`;
   }
 }
 
@@ -218,12 +220,12 @@ export function helperCommand(target, test) {
   const base = releaseUrl("").replace(/\/$/, "");
   if (target === "windows") {
     if (test) throw new Error("Windows has no test mode: the setup line starts the real helper and reports whether it sees the Prime. Run check afterwards");
-    const exe = "ql-usb-relay-windows-x86_64.exe", setup = "setup-helper.ps1";
+    const exe = "ql-usb-relay-windows-x86_64.exe", tray = "passport-prime-helper-windows-x86_64.exe", setup = "setup-helper.ps1";
     // One line the user pastes once per Windows account. It checks the setup script against
-    // releases.json; the script checks the helper. Then the helper starts at every sign-in by itself.
+    // releases.json; the script checks the tray app and the helper, installs them and starts the tray app.
     return [
       "# Paste into PowerShell on the computer the Prime is plugged into, once per Windows account. No admin needed.",
-      `$f = "$env:TEMP\\${setup}"; Invoke-WebRequest '${base}/${setup}' -OutFile $f -UseBasicParsing; if ((Get-FileHash -Algorithm SHA256 $f).Hash -ne '${h(setup).toUpperCase()}') { throw 'checksum mismatch: nothing was run' }; powershell -NoProfile -ExecutionPolicy Bypass -File $f -Base '${base}' -ExeSha256 '${h(exe).toUpperCase()}'`,
+      `$f = "$env:TEMP\\${setup}"; Invoke-WebRequest '${base}/${setup}' -OutFile $f -UseBasicParsing; if ((Get-FileHash -Algorithm SHA256 $f).Hash -ne '${h(setup).toUpperCase()}') { throw 'checksum mismatch: nothing was run' }; powershell -NoProfile -ExecutionPolicy Bypass -File $f -Base '${base}' -ExeSha256 '${h(exe).toUpperCase()}' -TraySha256 '${h(tray).toUpperCase()}'`,
     ].join("\n");
   }
   const m = /^linux-(x86_64|aarch64)$/.exec(target);
@@ -375,9 +377,9 @@ function peerOnline(host) {
 // Why the helper's port did not answer, and the one thing to do about it.
 export function unreachable(device, where, secs, tries, why, online) {
   const head = `${device} (${where}) did not answer within ${secs} s, after ${tries} tries (${why}). Nothing was started and nothing was shown on the Prime.`;
-  if (online === false) return `${head} Tailscale here sees ${device} as offline: it is asleep or shut down, nobody has signed in to it since it started, or Tailscale isn't running there. Ask the user to wake ${device}, sign in, and check that Tailscale is connected there, then run check ${device} again. Once it is online, if check still gets no answer, ${SETUP_AGAIN(device).replace(/^G/, "g")}`;
-  const state = online ? `Tailscale here sees ${device} as online, so the helper is not running in the account signed in there (never set up in that account, or removed).` : `The helper is not running in the account signed in on ${device}, or ${device} is asleep or offline.`;
-  return `${head} ${state} If this computer was just paused or ${device} just woke up, the Tailscale path may be stale: wait a minute and run check ${device} again first. If it still doesn't answer, ${SETUP_AGAIN(device).replace(/^G/, "g")}`;
+  if (online === false) return `${head} Tailscale here sees ${device} as offline: it is asleep or shut down, nobody has signed in to it since it started, or Tailscale isn't running there. Ask the user to wake ${device}, sign in, check that Tailscale is connected there, and that Passport Prime Helper is running, then run check ${device} again. ${START_APP(device)} ${SETUP_AGAIN(device)}`;
+  const state = online ? `Tailscale here sees ${device} as online, so Passport Prime Helper is not running in the account signed in there (not started since sign-in, quit, or never set up in that account).` : `Passport Prime Helper is not running in the account signed in on ${device}, or ${device} is asleep or offline.`;
+  return `${head} ${state} If this computer was just paused or ${device} just woke up, the Tailscale path may be stale: wait a minute and run check ${device} again first. If it still doesn't answer: ${START_APP(device)} ${SETUP_AGAIN(device)}`;
 }
 
 function stopInvite(f) {
@@ -1043,7 +1045,7 @@ export const TOOLS = [
   ["foundation_prime_install", "Download the bridge for this computer from the pinned GitHub release and check its SHA-256. Never prompts the Prime.", {}, () => install()],
   ["foundation_prime_init", "Create this computer's QL identity (a key kept only in the bridge's state file). Never prompts the Prime.", { name: { type: "string", description: "Name the Prime shows for this computer" } }, (a) => init(a.name)],
   ["foundation_prime_devices", "List the user's Tailscale devices, to find the computer the Prime is plugged into.", {}, () => devices()],
-  ["foundation_prime_helper_command", "Return what the user runs on the computer the Prime is plugged into to set up the USB helper. Windows: one line, pasted once per Windows account, after which the helper starts by itself at every sign-in. Linux: commands that start it in a terminal.", { target: { type: "string", enum: ["windows", "linux-x86_64", "linux-aarch64"] }, test: { type: "boolean", description: "Linux only: start the helper in network-test mode (no USB, no Prime prompt)" } }, (a) => helperCommand(a.target, a.test)],
+  ["foundation_prime_helper_command", "Return what the user runs on the computer the Prime is plugged into to set up the USB helper. Windows: one line, pasted once per Windows account, which installs and starts the Passport Prime Helper tray app. Linux: commands that start it in a terminal.", { target: { type: "string", enum: ["windows", "linux-x86_64", "linux-aarch64"] }, test: { type: "boolean", description: "Linux only: start the helper in network-test mode (no USB, no Prime prompt)" } }, (a) => helperCommand(a.target, a.test)],
   ["foundation_prime_check", "Check that the helper on that device answers over Tailscale and can reach the Prime over USB; if not, says why and what the user should do. Never prompts the Prime.", { device: { type: "string" } }, (a) => check(a.device)],
   ["foundation_prime_browser", "Start Chromium with the Passwords extension for this agent (or reuse it) and set the extension up for the bridge. Never prompts the Prime. This browser is driven only through this plugin's tools: don't connect to its DevTools port or script it yourself.", {}, () => browser()],
   ["foundation_prime_open", "Open a login page in the plugin's browser ahead of a fill and check it has the Fill with Passport button. Returns the page's title and main heading. Never prompts the Prime. Never inspect the plugin's browser any other way (no DevTools, CDP, screenshots or page scripts).", { url: { type: "string" } }, (a) => openPage(a.url)],
@@ -1072,11 +1074,11 @@ TELL THE USER only what changes what they see or must choose, not on every fill.
 
 RULES: Never call foundation_prime_invite, foundation_prime_serve or foundation_prime_fill until the user says they are at the Prime, unlocked, with the Passwords app open; they refuse without user_confirmed_at_prime: true. First tell them what they will tap; it times out after about 5 minutes. Never ask for a password, PIN, seed or key in chat. Never read, copy or print bridge.state. Never read a filled password field back; submit with submit: true (form submit or Enter; if the page doesn't react, it clicks the visible login button once). Never reach into the plugin's Chromium except through the plugin's tools: no DevTools port (9222), CDP, curl, screenshots, page scripts or reading the page yourself. Confirm sign-in only from what fill returns (address, title, heading, text, whether a password field is still showing); else tell the user what you couldn't confirm. On the user's computer, nothing but the setup line: no remote login, services, other startup entries or firewall changes. If the Prime denies a release (Rejected), stop and tell the user; don't retry.
 
-Tools below are foundation_prime_<name>. SETUP, once: status, install, init (short name), devices (which has the Prime), helper_command for it (Windows: one PowerShell line per account; it then starts at every sign-in), check (Linux test mode: dial_test); then, with the user at the Prime, invite and poll status until paired. The QID on the helper's page should match invite's.
+Tools below are foundation_prime_<name>. SETUP, once: status, install, init (short name), devices (which has the Prime), helper_command for it (Windows: one PowerShell line per account; it installs and starts the Passport Prime Helper tray app), check (Linux test mode: dial_test); then, with the user at the Prime, invite and poll status until paired. The QID on the helper's page should match invite's.
 
 EACH LOGIN, before asking the user anything: status (install again if it says out of date), check, browser, open with the login URL. Then ask them to say when they are at the Prime with the Passwords app open; then serve (first time they tap Allow) and fill. Calls return after about 40 s at most: if serve is still waiting, poll status; if fill is, call fill again with the same url (it never clicks twice). When done, foundation_prime_stop (closes that window).
 
-HELPER: keeping it running is your job, not the user's. If check, invite or serve say it doesn't answer or can't reach the Prime, pass on their reason as given and the one fix they name: wake and sign in to that computer, plug in and unlock the Prime, or give the setup line from helper-command again (safe to re-run; it covers a new Windows account, a restart, an old or missing helper). Then check again. Never start the helper another way; never ask the user to switch accounts or run other commands.
+HELPER: Passport Prime Helper, a tray app on the user's computer, must be running (menu: "Start with Windows", off unless ticked). If check, invite or serve say it doesn't answer or can't reach the Prime, pass on their reason as given and the fix: start Passport Prime Helper; wake and sign in to that computer; plug in and unlock the Prime; or, if the app is missing or won't start, the setup line from helper-command again (safe to re-run). Then check again. Never start the helper another way; never ask the user to switch accounts or run other commands.
 
 WHEN IT FAILS: "Open Passwords on Prime": ask them to open it, fill again. "Reconnect USB": foundation_prime_check.`;
 
