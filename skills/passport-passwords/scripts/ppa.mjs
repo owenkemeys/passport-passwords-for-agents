@@ -137,15 +137,68 @@ function address(device) {
   return ip;
 }
 
-function check(device) {
-  const host = address(device);
-  return new Promise((resolve, reject) => {
-    const sock = net.connect({ host, port: PORT, timeout: 10000 });
-    sock.on("connect", () => { sock.destroy(); resolve(`${device}:${PORT} is open: the helper is listening`); });
-    const fail = (why) => { sock.destroy(); reject(new Error(`${device}:${PORT} is not reachable (${why}): the helper is not running on ${device}, or its Tailscale is not publishing the port`)); };
-    sock.on("timeout", () => fail("timeout"));
-    sock.on("error", (e) => fail(e.code || e.message));
+// Asks the helper whether it can reach the Prime: one probe record, answered with the helper's
+// status, and the connection ends. Nothing reaches the Prime. Resolves to { kind, text }:
+// ok | error (the helper's reason) | test (the test-mode helper) | closed (something accepted the
+// connection but no helper answered) | silent (no answer: an older helper) | unreachable.
+export function probeHelper(host, port = PORT, ms = 15000) {
+  const STATUS = "ql-usb-relay-status:";
+  return new Promise((resolve) => {
+    let buf = Buffer.alloc(0), connected = false, done = false;
+    const sock = net.connect({ host, port });
+    const finish = (r) => { if (!done) { done = true; sock.destroy(); resolve(r); } };
+    sock.setTimeout(ms, () => finish(connected ? { kind: "silent" } : { kind: "unreachable", text: "no answer" }));
+    sock.on("connect", () => {
+      connected = true;
+      const rec = Buffer.from("ql-usb-relay-probe"), len = Buffer.alloc(4);
+      len.writeUInt32BE(rec.length);
+      sock.write(Buffer.concat([len, rec]));
+    });
+    sock.on("data", (d) => {
+      buf = Buffer.concat([buf, d]);
+      if (buf.length < 4 || buf.length < 4 + buf.readUInt32BE(0)) return;
+      const t = buf.subarray(4, 4 + buf.readUInt32BE(0)).toString();
+      if (t === "ql-usb-relay-dial-test") return finish({ kind: "test" });
+      if (!t.startsWith(STATUS)) return finish({ kind: "silent" });
+      const m = /^(ok|error): ?([\s\S]*)$/.exec(t.slice(STATUS.length));
+      finish(m ? { kind: m[1], text: m[2] } : { kind: "error", text: t.slice(STATUS.length) });
+    });
+    sock.on("end", () => finish({ kind: "closed" }));
+    sock.on("error", (e) => finish(connected ? { kind: "closed" } : { kind: "unreachable", text: e.code || e.message }));
   });
+}
+
+const SETUP_AGAIN = (device) => `Have the user run the setup line from helper-command on ${device} again (once; it updates the helper and it then starts by itself at every sign-in).`;
+
+// What a probe result means for the user, with the fix; null when the helper can reach the Prime.
+export function helperProblem(device, r) {
+  const nothing = "Nothing was started and nothing was shown on the Prime.";
+  switch (r.kind) {
+    case "ok": return null;
+    case "error":
+      if (/no Passport Prime on USB|no QL interface/.test(r.text)) return `The helper on ${device} is running but doesn't see the Passport Prime on USB. Ask the user to plug the Prime into ${device} and unlock it (if it is plugged in, try another cable or port). ${nothing}`;
+      if (/stays busy/.test(r.text)) return `The helper on ${device} can't use the Prime's USB link because another program holds it (another app talking to the Prime over USB, or a helper started by hand). Ask the user to close it, or restart ${device}. ${nothing}`;
+      return `The helper on ${device} can't reach the Prime: ${r.text}. Ask the user to unplug and replug the Prime. ${nothing}`;
+    case "test": return `The helper on ${device} is the test-mode helper (no USB). Have the user start it for real (helper-command without --test). ${nothing}`;
+    case "closed": return `${device} took the connection but no helper answered. The helper is not running in the account signed in on ${device} now: on Windows that happens after switching to an account where it was never set up. ${SETUP_AGAIN(device)} ${nothing}`;
+    case "silent": return `The helper on ${device} didn't answer the check: it is an older version. ${SETUP_AGAIN(device)} ${nothing}`;
+    default: return `${device}:${PORT} is not reachable (${r.text}): the helper is not running on ${device}, ${device} is asleep, or its Tailscale is off. ${SETUP_AGAIN(device)} ${nothing}`;
+  }
+}
+
+// Before anything is started: can the helper reach the Prime? Throws the plain reason and the fix.
+async function needHelper(device, host) {
+  const problem = helperProblem(device, await probeHelper(host));
+  if (problem) throw new Error(problem);
+}
+
+async function check(device) {
+  // A connected bridge already proves the path, and a check would take the helper's link from it.
+  if (bridgePid(files())) return `the bridge is running and holds the helper's link on ${device}; not checking again (it would interrupt the bridge). Run status for where the link stands.`;
+  const host = address(device);
+  await reach(device, host);
+  await needHelper(device, host);
+  return `the helper on ${device} answers and can reach the Passport Prime over USB. Nothing was shown on the Prime.`;
 }
 
 function dialTest(device) {
@@ -162,20 +215,13 @@ export function helperCommand(target, test) {
   const h = (n) => releases.assets[n];
   const base = releaseUrl("").replace(/\/$/, "");
   if (target === "windows") {
-    const exe = "ql-usb-relay-windows-x86_64.exe";
-    const list = [exe, "install-helper.ps1", "run-helper.ps1"].map((n) => `'${n}'='${h(n).toUpperCase()}'`).join("; ");
+    if (test) throw new Error("Windows has no test mode: the setup line starts the real helper and reports whether it sees the Prime. Run check afterwards");
+    const exe = "ql-usb-relay-windows-x86_64.exe", setup = "setup-helper.ps1";
+    // One line the user pastes once per Windows account. It checks the setup script against
+    // releases.json; the script checks the helper. Then the helper starts at every sign-in by itself.
     return [
-      "# Paste into PowerShell on the computer the Prime is plugged into. No admin needed.",
-      "$ErrorActionPreference = 'Stop'; $d = Join-Path $env:TEMP 'prime-helper'; New-Item -ItemType Directory -Force $d | Out-Null",
-      `$base = '${base}'; $files = @{ ${list} }`,
-      "foreach ($f in $files.Keys) { Invoke-WebRequest \"$base/$f\" -OutFile (Join-Path $d $f) -UseBasicParsing; if ((Get-FileHash -Algorithm SHA256 (Join-Path $d $f)).Hash -ne $files[$f]) { throw \"checksum mismatch: $f\" } }",
-      `Copy-Item (Join-Path $d '${exe}') (Join-Path $d 'ql-usb-relay.exe') -Force`,
-      `& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $d 'install-helper.ps1') -Exe (Join-Path $d 'ql-usb-relay.exe') -Sha256 '${h(exe)}'`,
-      "$h = Join-Path $env:LOCALAPPDATA 'Foundation\\PrimeHelper'",
-      // Hidden window, output in a log. Start-Process joins ArgumentList without quoting, so the
-      // paths carry their own quotes to survive spaces.
-      `Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"\`"$h\\run-helper.ps1\`"",'-LogFile',"\`"$h\\helper.log\`""${test ? ",'-Test'" : ""}`,
-      `"The helper is running in the background${test ? " in test mode (it stops by itself after the test)" : ""}. Logs: $h\\helper.log and $h\\ql-usb-relay.log. To stop it: Stop-Process -Name ql-usb-relay"`,
+      "# Paste into PowerShell on the computer the Prime is plugged into, once per Windows account. No admin needed.",
+      `$f = "$env:TEMP\\${setup}"; Invoke-WebRequest '${base}/${setup}' -OutFile $f -UseBasicParsing; if ((Get-FileHash -Algorithm SHA256 $f).Hash -ne '${h(setup).toUpperCase()}') { throw 'checksum mismatch: nothing was run' }; powershell -NoProfile -ExecutionPolicy Bypass -File $f -Base '${base}' -ExeSha256 '${h(exe).toUpperCase()}'`,
     ].join("\n");
   }
   const m = /^linux-(x86_64|aarch64)$/.exec(target);
@@ -312,7 +358,7 @@ export function reach(device, host, limitMs = 20000, port = PORT, poke = tailsca
       if (!why) return;
       if (Date.now() < end) await sleep(500);
     } while (Date.now() < end);
-    throw new Error(`${device} (${host}:${port}) did not answer within ${Math.round(limitMs / 1000)} s, after ${tries} tries (${why}). Nothing was started and nothing was shown on the Prime. Either the helper isn't running on ${device} (ask the user to start it: helper-command), ${device} is asleep or offline, or this computer's Tailscale path to it has gone stale (for example after this computer was paused): wait a minute and try again, or run check ${device}.`);
+    throw new Error(`${device} (${host}:${port}) did not answer within ${Math.round(limitMs / 1000)} s, after ${tries} tries (${why}). Nothing was started and nothing was shown on the Prime. Either the helper isn't set up on ${device} (helper-command gives the one line the user runs there once), ${device} is asleep or offline, or this computer's Tailscale path to it has gone stale (for example after this computer was paused): wait a minute and try again, or run check ${device}.`);
   })();
 }
 
@@ -372,6 +418,7 @@ async function invite(device, opts) {
   const host = address(device);
   const started = Date.now();
   await reach(device, host);
+  await needHelper(device, host);
   stopInvite(f); // one code at a time; an older one is void
   const log = fs.openSync(f.inviteLog, "w", 0o600);
   const p = spawn(f.bridge, ["--state", f.state, "--connect", `${host}:${PORT}`, "invite", "--qr-png", f.qr],
@@ -382,7 +429,7 @@ async function invite(device, opts) {
   const read = () => fs.readFileSync(f.inviteLog, "utf8");
   const limit = opts.budgetMs ?? 60000;
   while (!/Pairing QR written/.test(read())) {
-    if (p.exitCode !== null) throw new Error(`invite failed:\n${read().trim()}`);
+    if (p.exitCode !== null) throw new Error(`invite failed:\n${read().trim()}\nRun check ${device}: it says whether the helper can reach the Prime, and what to do.`);
     if (Date.now() - started > limit) {
       stopInvite(f);
       throw new Error(`no pairing code after ${Math.round((Date.now() - started) / 1000)} s, so the invite was stopped and nothing was shown on the Prime. ${read().trim() ? `The bridge said:\n${read().trim()}` : `The bridge connected to nothing (its log is empty): the helper on ${device} may be stuck; check ${device}, then try again.`}`);
@@ -468,6 +515,7 @@ async function serveStart(device, opts) {
     if (await portOpen(BRIDGE_WS)) throw new Error(`${BRIDGE_WS} is taken by another program. Stop it (or an old bridge from an earlier run), then try again.`);
     const host = address(device);
     await reach(device, host);
+    await needHelper(device, host);
     stopInvite(f); // it would hold the helper's connection
     const origin = `chrome-extension://${unpackedExtensionId(f.ext)}`;
     const log = fs.openSync(f.serveLog, "w", 0o600);
@@ -866,8 +914,8 @@ export const TOOLS = [
   ["foundation_prime_install", "Download the bridge for this computer from the pinned GitHub release and check its SHA-256. Never prompts the Prime.", {}, () => install()],
   ["foundation_prime_init", "Create this computer's QL identity (a key kept only in the bridge's state file). Never prompts the Prime.", { name: { type: "string", description: "Name the Prime shows for this computer" } }, (a) => init(a.name)],
   ["foundation_prime_devices", "List the user's Tailscale devices, to find the computer the Prime is plugged into.", {}, () => devices()],
-  ["foundation_prime_helper_command", "Return the commands the user runs on the computer the Prime is plugged into, to download, verify and start the USB helper.", { target: { type: "string", enum: ["windows", "linux-x86_64", "linux-aarch64"] }, test: { type: "boolean", description: "Start the helper in network-test mode (no USB, no Prime prompt)" } }, (a) => helperCommand(a.target, a.test)],
-  ["foundation_prime_check", "Check that the helper's port is reachable on that device over Tailscale. Never prompts the Prime.", { device: { type: "string" } }, (a) => check(a.device)],
+  ["foundation_prime_helper_command", "Return what the user runs on the computer the Prime is plugged into to set up the USB helper. Windows: one line, pasted once per Windows account, after which the helper starts by itself at every sign-in. Linux: commands that start it in a terminal.", { target: { type: "string", enum: ["windows", "linux-x86_64", "linux-aarch64"] }, test: { type: "boolean", description: "Linux only: start the helper in network-test mode (no USB, no Prime prompt)" } }, (a) => helperCommand(a.target, a.test)],
+  ["foundation_prime_check", "Check that the helper on that device answers over Tailscale and can reach the Prime over USB; if not, says why and what the user should do. Never prompts the Prime.", { device: { type: "string" } }, (a) => check(a.device)],
   ["foundation_prime_browser", "Start Chromium with the Passwords extension for this agent (or reuse it) and set the extension up for the bridge. Never prompts the Prime. This browser is driven only through this plugin's tools: don't connect to its DevTools port or script it yourself.", {}, () => browser()],
   ["foundation_prime_open", "Open a login page in the plugin's browser ahead of a fill and check it has the Fill with Passport button. Returns the page's title and main heading. Never prompts the Prime. Never inspect the plugin's browser any other way (no DevTools, CDP, screenshots or page scripts).", { url: { type: "string" } }, (a) => openPage(a.url)],
   // The tools below make the Prime show a prompt (Allow or Release), which lapses after about 5 minutes.
@@ -893,11 +941,11 @@ WHERE THE PASSWORD GOES: this plugin starts its own separate Chromium on this co
 
 RULES: Never call foundation_prime_invite, foundation_prime_serve or foundation_prime_fill until the user has told you they are at the Prime, unlocked, with the Passwords app open on it. They need user_confirmed_at_prime: true and refuse without it. The Allow or Release prompt on the Prime times out after about 5 minutes, so tell the user what they will tap first. Never ask for a password, PIN, seed or key in chat. Never read, copy or print bridge.state. Never read a filled password field back out of the page; foundation_prime_fill reports only filled or not and field lengths, then just submit the form (submit: true). Never reach into the plugin's Chromium except through the plugin's tools: no DevTools port (9222), CDP, websocket or curl to it, no screenshots, no page scripts, no reading page text yourself. To confirm a sign-in, use what foundation_prime_fill (with submit) returns about the page it ended on (address, title, heading, visible text, whether a password field is still showing), and foundation_prime_open returns the same for a page before the fill. If that is not enough, tell the user what you could not confirm instead of looking yourself. Never set up remote login, services, startup entries or firewall changes on the user's computer. If the Prime denies a release (not filled, Rejected), stop and tell the user; do not retry around it.
 
-SETUP, once: foundation_prime_status; foundation_prime_install; foundation_prime_init with a short name; foundation_prime_devices (which device has the Prime); foundation_prime_helper_command for that device (the user pastes it on their computer to start the USB helper); foundation_prime_check, then foundation_prime_dial_test; then, with the user at the Prime, foundation_prime_invite and poll foundation_prime_status until paired. The page the helper opens on the user's computer shows the QR code to scan, and the QID there should match the one invite returns.
+SETUP, once: foundation_prime_status; foundation_prime_install; foundation_prime_init with a short name; foundation_prime_devices (which device has the Prime); foundation_prime_helper_command for that device (Windows: one line the user pastes in PowerShell once per Windows account; it then starts by itself at every sign-in); foundation_prime_check (it must say the helper can reach the Prime; Linux test mode: foundation_prime_dial_test); then, with the user at the Prime, foundation_prime_invite and poll foundation_prime_status until paired. The page the helper opens on the user's computer shows the QR code to scan, and the QID there should match the one invite returns.
 
 EACH LOGIN, before asking the user anything: foundation_prime_status (run install again if it says the bridge is out of date), foundation_prime_check, foundation_prime_browser, foundation_prime_open with the login URL. Then ask the user to be at the Prime with the Passwords app open and tell you when they are. Then foundation_prime_serve (starts the bridge and connects; the first time the user taps Allow) and foundation_prime_fill. Calls return after about 40 s at most: if serve or fill says it is still waiting for the user's tap, call foundation_prime_status (serve) or call fill again with the same url (it picks the same request up and never clicks twice); do not start over. When finished, foundation_prime_stop.
 
-WHEN IT FAILS: "Open Passwords on Prime" means the Passwords app is not open on the Prime: ask the user to open it, then call fill again (nothing to restart). "did not answer within ... s" from invite or serve means the helper on the user's computer is not running, that computer is asleep, or the tailnet path is stale: foundation_prime_check, wait a minute, try again; nothing was shown on the Prime. "Reconnect USB" or serve cannot reach the Prime: the helper stopped, the cable, or the Prime is locked; check it with foundation_prime_check.`;
+WHEN IT FAILS: "Open Passwords on Prime" means the Passwords app is not open on the Prime: ask the user to open it, then call fill again (nothing to restart). "did not answer within ... s" from invite or serve means the helper on the user's computer is not set up, that computer is asleep, or the tailnet path is stale: foundation_prime_check, wait a minute, try again; nothing was shown on the Prime. When invite, serve or check say the helper can't reach the Prime, pass on what they say to tell the user; never start a helper some other way. "Reconnect USB" or serve cannot reach the Prime: the helper stopped, the cable, or the Prime is locked; check it with foundation_prime_check.`;
 
 function mcp() {
   const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");
@@ -944,8 +992,8 @@ const USAGE = `usage: ppa.mjs <command>
   install                        download the bridge, check its SHA-256
   init [--name NAME]             create this computer's QL identity
   devices                        list Tailscale devices
-  helper-command TARGET [--test] commands for the Prime's computer (windows | linux-x86_64 | linux-aarch64)
-  check DEVICE                   is the helper's port reachable (no Prime prompt)
+  helper-command TARGET [--test] what the user runs on the Prime's computer (windows | linux-x86_64 | linux-aarch64)
+  check DEVICE                   does the helper answer and reach the Prime over USB (no Prime prompt)
   dial-test DEVICE               echo through the helper in test mode (no Prime prompt)
   browser                        start Chromium with the extension, set up for the bridge (no Prime prompt)
   open URL                       open the login page in that browser ahead of the fill (no Prime prompt)

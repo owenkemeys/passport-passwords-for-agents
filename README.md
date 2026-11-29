@@ -27,8 +27,10 @@ tailnet.
 - On the agent's computer: `passwords-ql-bridge` for Linux x86_64 or aarch64, from the GitHub release
   in `plugin.config.json`. Every file is checked against the SHA-256 in `releases.json` first.
 - On your computer, only when you paste the command the agent gives you: `ql-usb-relay` and its
-  install/run scripts from the same release, also checked against `releases.json`. They install
-  into your user folder. No admin, no service, no firewall change, no remote login.
+  setup script from the same release, also checked against `releases.json`. They install into your
+  user folder. On Windows the helper runs in the background and starts at sign-in (a shortcut in
+  your Startup folder); `-Uninstall` on the same line removes it. No admin, no service, no firewall
+  change, no remote login.
 - Nothing is sent anywhere except over your own Tailscale network between those two computers.
   No telemetry. Passwords go from the Prime into the page, never through the chat.
 
@@ -37,7 +39,7 @@ tailnet.
 | Where | Supported | Checked |
 | --- | --- | --- |
 | Agent's computer, Linux x86_64 or aarch64 | yes | bridge install and dial-test on both |
-| Your computer, Windows x86_64 | yes | real laptop (earlier); launch lines under pwsh on Linux |
+| Your computer, Windows x86_64 | yes | setup line, sign-in start and account switching under pwsh on Linux; real laptop |
 | Your computer, Linux x86_64 or aarch64 | yes | `test/linux-helper-flow.sh` on both, test mode, no USB |
 | Your computer, macOS | **no** | no macOS build of `ql-usb-relay`; `helper-command` refuses it |
 | Agent's computer, macOS or Windows | **no** | no bridge build |
@@ -59,8 +61,10 @@ manifest from it; `node tools/build.mjs --check` (run by the tests) fails if one
 
 ## Develop
 
-`node --test` runs the tests. `test/windows-launch-under-pwsh.sh` runs the Windows launch lines under pwsh
-on Linux, from a path with spaces, against the released helper scripts; `test/linux-helper-flow.sh`
+`node --test` runs the tests. `test/windows-setup-under-pwsh.sh` runs the one Windows setup line under pwsh
+on Linux, from a path with spaces and an apostrophe, against the released setup script and helper;
+`test/helper-sessions.sh` plays two Windows accounts handing the helper's port between them and
+checks what `check` tells the user in each case; `test/linux-helper-flow.sh`
 runs the Linux paste-in commands and a dial-test through the test-mode helper; `test/fill-flow.sh`
 runs `browser`, `open` and `fill` in Chromium against a stand-in bridge and login page (no Prime). `node tools/release-manifest.mjs <folder>` rewrites `releases.json`
 from a folder of release files. `extension/` is a copy of the Passwords extension from

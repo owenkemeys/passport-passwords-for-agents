@@ -60,8 +60,9 @@ line there is no such cut-off (`serve` 90 s, `fill` 160 s).
   page's text or fields yourself. Confirm outcomes from what `fill` and `open` return; if that is not
   enough, tell the user what you could not confirm.
 - Never set up remote login on the user's computer (no SSH server, no Tailscale SSH, no RDP), no
-  services or startup entries, no firewall changes. The helper runs only until stopped: on Windows
-  in the background (stop: `Stop-Process -Name ql-usb-relay`), on Linux in a terminal (Ctrl+C).
+  services, no firewall changes, no admin. The only startup entry is the one the Windows setup line
+  adds for the helper itself. Never start the helper some other way than the line `helper-command`
+  prints; if it doesn't work, pass on what `check` says.
 - If the Prime denies a release, stop and tell the user. Don't retry around it.
 
 ## Setup (once)
@@ -70,19 +71,27 @@ line there is no such cut-off (`serve` 90 s, `fill` 160 s).
 2. `install`. Downloads the bridge from the pinned release and checks its SHA-256.
 3. `init --name "<short name>"`. Creates this computer's identity. The Prime will show this name.
 4. `devices`. Ask the user which one has the Prime plugged in, if it isn't obvious.
-5. `helper-command <windows|linux-x86_64|linux-aarch64> --test`. Give the output to the user to paste on
-   that computer (or run it there yourself if you have a tool for that computer). It downloads and
-   checks the helper, installs it in their user folder, and starts it in test mode (no USB, no
-   Prime prompt). On Windows it runs hidden and logs to `helper.log` and `ql-usb-relay.log` in
-   `%LOCALAPPDATA%\Foundation\PrimeHelper`.
-6. `check <device>` then `dial-test <device>`. Expect `dial-test ok`. The test helper then stops by itself.
+5. The helper, on the computer with the Prime:
+   - Windows: `helper-command windows`. One line for the user to paste into PowerShell, once per
+     Windows account that will use the Prime (or run it there yourself if you have a tool for that
+     computer). No admin. It checks and installs the helper in their user folder
+     (`%LOCALAPPDATA%\Foundation\PrimeHelper`, log `ql-usb-relay.log`), starts it in the background
+     with no window, adds a sign-in entry so it comes back by itself after sign-out, restart or
+     sleep, and asks Tailscale to forward the helper's port on the tailnet only. It prints whether
+     it sees the Prime. With several accounts signed in, the helper of the account in use holds the
+     port; the others wait. Running the line again updates it; adding `-Uninstall` to the end removes it.
+   - Linux: `helper-command linux-<x86_64|aarch64> --test`, pasted into a terminal. It installs the
+     helper and starts it in test mode (no USB, no Prime prompt).
+6. `check <device>`. It asks the helper whether it can reach the Prime (nothing is shown on the
+   Prime) and says what the user does if not. Linux test mode: then `dial-test <device>`; expect
+   `dial-test ok`, after which the test helper stops by itself.
 7. `browser`. Starts Chromium with the Passwords extension (headless on a server) and sets the
    extension up for the bridge itself: nothing for the user to click. It reuses a browser it
    already started. Its DevTools port (127.0.0.1:9222 only) is the plugin's own channel, not yours. It finds Chromium on PATH, or the one
    Playwright downloaded (`~/.cache/ms-playwright`), or `PPA_BROWSER=<path>`. If none exists it says
    so: install one (`npx playwright install chromium`). Branded Google Chrome can't be used.
-8. Pair, with the user at the Prime: have them start the helper for real (`helper-command <target>`
-   without `--test`, or just re-run its last lines without `-Test`), then run
+8. Pair, with the user at the Prime: on Linux have them start the helper for real
+   (`helper-command <target>` without `--test`; Windows already runs it), then run
    `invite <device> --confirmed-at-prime`. It returns at once. The helper opens the code in a browser
    page on the user's computer, next to the Prime, so it never has to survive your chat window.
    Tell the user: on the Prime, Settings > Quantum Link > Connect new peer > Scan a code, and scan
@@ -113,17 +122,21 @@ Do every step that needs no Prime first, so the user waits only for the Prime it
    `fill: filled` and the length of the username and password fields, never their values, plus
    timings. Add `--submit` to submit the login form after a fill.
    (`fill <login URL> <device> --confirmed-at-prime` also starts the bridge if it isn't running.)
-4. The bridge keeps running for more fills. When done: `stop` (bridge and browser). The user stops
-   the helper (Windows: `Stop-Process -Name ql-usb-relay`; Linux: Ctrl+C in its terminal); it
-   removes the Tailscale forward as it stops.
+4. The bridge keeps running for more fills. When done: `stop` (bridge and browser). The helper on
+   Windows stays (it holds nothing open to the Prime between fills); on Linux the user stops it
+   with Ctrl+C in its terminal, and it removes the Tailscale forward as it stops.
 
 `status` shows whether the bridge is serving and where its link to the Prime stands.
 
 ## When it fails
 
-- `check` fails: the helper isn't running (on Windows, its log says why), or Tailscale isn't running
-  on the user's computer.
-- `dial-test` fails but `check` works: the helper was started without test mode, or another program has the port.
+- `check`, `invite` or `serve` say the helper can't reach the Prime, or no helper answered: pass on
+  what they say to tell the user. It names the fix: plug in and unlock the Prime, close another
+  program using it, run the setup line in the Windows account signed in now, or run it again to
+  update an older helper. Don't start the helper any other way.
+- `check` says the computer did not answer: it is asleep or offline, Tailscale isn't running there,
+  or the helper isn't set up yet.
+- `dial-test` fails but `check` works: the Linux helper was started without test mode, or another program has the port.
 - `fill: not filled (Open Passwords on Prime)`: the Passwords app isn't open on the Prime. Ask the
   user to open it and run `fill` again; the bridge stays connected, nothing to restart.
 - `fill: not filled (Rejected)`: the user tapped Deny. Stop and tell them; don't retry around it.

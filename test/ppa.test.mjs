@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import zlib from "node:zlib";
-import { INSTRUCTIONS, TOOLS, findChromium, gate, pairingStatus, reach, bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
+import { INSTRUCTIONS, TOOLS, findChromium, gate, helperProblem, pairingStatus, probeHelper, reach, bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
 
 const ppa = path.resolve("skills/passport-passwords/scripts/ppa.mjs");
 const releases = JSON.parse(fs.readFileSync("releases.json", "utf8"));
@@ -61,18 +61,56 @@ test("bridge asset is picked per server architecture, and other platforms say so
 });
 
 test("helper commands pin every file to its release checksum", () => {
-  const win = helperCommand("windows", true);
-  for (const f of ["ql-usb-relay-windows-x86_64.exe", "install-helper.ps1", "run-helper.ps1"]) {
-    assert.ok(win.includes(releases.assets[f].toUpperCase()), f);
-  }
-  assert.match(win, /'-Test'/);
-  assert.match(win, /Start-Process powershell -WindowStyle Hidden .*'-LogFile'/); // no console window
-  assert.match(win, /Stop-Process -Name ql-usb-relay/);
-  assert.doesNotMatch(helperCommand("windows", false), /-Test/);
+  const win = helperCommand("windows");
+  const lines = win.split("\n");
+  assert.equal(lines.length, 2, "Windows: a comment and one line to paste");
+  assert.match(lines[0], /once per Windows account\. No admin needed/);
+  assert.ok(win.includes(releases.assets["setup-helper.ps1"].toUpperCase()), "setup script pinned");
+  assert.ok(win.includes(releases.assets["ql-usb-relay-windows-x86_64.exe"].toUpperCase()), "helper pinned");
+  assert.match(lines[1], /if \(\(Get-FileHash -Algorithm SHA256 \$f\)\.Hash -ne '[0-9A-F]{64}'\) \{ throw .*\}; powershell /, "checked before it runs");
+  assert.throws(() => helperCommand("windows", true), /no test mode/);
   const lin = helperCommand("linux-aarch64", true);
   for (const f of ["ql-usb-relay-linux-aarch64", "install-helper.sh", "run-helper.sh"]) assert.ok(lin.includes(releases.assets[f]), f);
   assert.match(lin, /run-helper\.sh --test$/);
   assert.throws(() => helperCommand("macos"), /no macOS build/);
+});
+
+// A stand-in helper: answers the probe the way `answer` says.
+async function fakeHelper(answer) {
+  const srv = net.createServer((sock) => {
+    sock.once("data", () => {
+      if (answer === "close") return sock.destroy();
+      if (answer === "silent") return;
+      const rec = Buffer.from(answer), len = Buffer.alloc(4);
+      len.writeUInt32BE(rec.length);
+      sock.end(Buffer.concat([len, rec]));
+    });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  return srv;
+}
+
+test("the agent asks the helper whether it can reach the Prime, and every answer names what the user does", async () => {
+  const ask = async (answer, ms) => {
+    const srv = await fakeHelper(answer);
+    try { return await probeHelper("127.0.0.1", srv.address().port, ms); } finally { srv.close(); }
+  };
+  assert.deepEqual(await ask("ql-usb-relay-status:ok: Passport Prime is on USB"), { kind: "ok", text: "Passport Prime is on USB" });
+  assert.equal(helperProblem("laptop", { kind: "ok" }), null);
+  const cases = [
+    [await ask("ql-usb-relay-status:error: no Passport Prime on USB"), /doesn't see the Passport Prime on USB\. Ask the user to plug the Prime into laptop and unlock it/],
+    [await ask("ql-usb-relay-status:error: Passport Prime's USB interface stays busy (Busy)"), /another program holds it.*Ask the user to close it/],
+    // the port answers but nothing is behind it: Tailscale's forward with no helper in the account in use
+    [await ask("close"), /no helper answered\. The helper is not running in the account signed in on laptop now.*switching to an account where it was never set up.*run the setup line from helper-command on laptop/],
+    [await ask("silent", 800), /older version.*run the setup line from helper-command on laptop again/],
+    [await ask("ql-usb-relay-dial-test"), /test-mode helper.*without --test/],
+    [await probeHelper("127.0.0.1", 1, 2000), /not reachable \(ECONNREFUSED\).*asleep.*setup line/],
+  ];
+  for (const [r, re] of cases) {
+    const text = helperProblem("laptop", r);
+    assert.match(text, re, JSON.stringify(r));
+    assert.match(text, /Nothing was started and nothing was shown on the Prime\./);
+  }
 });
 
 test("Prime-prompting steps refuse without confirmation, and always under PPA_BLOCK_PRIME", () => {
@@ -240,7 +278,9 @@ test("MCP serves every step, and the ones that prompt the Prime require the conf
   for (const n of ["status", "install", "init", "devices", "helper_command", "check", "browser", "open", "dial_test", "stop"]) {
     assert.ok(!("user_confirmed_at_prime" in tools[`foundation_prime_${n}`].inputSchema.properties), `${n} needs no confirmation`);
   }
-  assert.match(out[3].result.content[0].text, /Invoke-WebRequest/);
+  assert.match(out[3].result.content[0].text, /no test mode/); // Windows has none
+  const win = mcpCall([call("foundation_prime_helper_command", { target: "windows" })]);
+  assert.match(win[2].result.content[0].text, /Invoke-WebRequest/);
 });
 
 test("the prompting tools refuse without the confirmation, and a truthy non-boolean is not enough", () => {
@@ -311,7 +351,7 @@ test("a dead tailnet path is reported in seconds, with the reason, before anythi
   await reach("laptop", "127.0.0.1", 3000, port, () => {}); // answers: no error
   await new Promise((r) => server.close(r));
   const t = Date.now();
-  await assert.rejects(reach("laptop", "127.0.0.1", 2500, port, () => {}), /laptop \(127\.0\.0\.1:\d+\) did not answer within 3 s, after \d+ tries \(ECONNREFUSED\)\. Nothing was started and nothing was shown on the Prime\..*helper isn't running.*asleep or offline.*stale/);
+  await assert.rejects(reach("laptop", "127.0.0.1", 2500, port, () => {}), /laptop \(127\.0\.0\.1:\d+\) did not answer within 3 s, after \d+ tries \(ECONNREFUSED\)\. Nothing was started and nothing was shown on the Prime\..*helper isn't set up on laptop \(helper-command gives the one line.*asleep or offline.*stale/);
   assert.ok(Date.now() - t < 5000);
 });
 
