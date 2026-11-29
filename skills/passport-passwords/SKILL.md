@@ -6,8 +6,9 @@ description: Set up and use Passport Prime autofill, so you can log in to sites 
 # Passport Prime autofill
 
 The user's Passport Prime is plugged into **their** computer (usually a laptop). You run somewhere
-else, usually a server on the same Tailscale network (tailnet). A small keyless helper on the
-user's computer passes encrypted records between the Prime's USB port and your computer. Your
+else, usually a server on the same Tailscale network (tailnet). On the user's computer a small tray
+app, **Passport Prime Helper**, runs a keyless helper that passes encrypted records between the
+Prime's USB port and your computer. It has to be running for you to reach the Prime. Your
 computer runs the bridge (it holds the pairing key) and the browser with the Passwords extension.
 The user taps **Release** on the Prime for every fill. Passwords go from the Prime straight into
 the page field, never through this chat. Don't read a filled password field back out of the page
@@ -87,7 +88,8 @@ line there is no such cut-off (`serve` 90 s, `fill` 160 s).
 
 - Never trigger anything that makes the Prime show a prompt (`invite`, `serve`, a fill) until the
   user says they are at the Prime. Tell them what they will tap and that it times out (the Allow
-  or Release prompt lapses after about 5 minutes).
+  or Release prompt lapses: a Release prompt after about a minute, as the Passwords app on the Prime
+  waits 60 s).
   Those commands refuse to run without `--confirmed-at-prime` (MCP: `user_confirmed_at_prime: true`).
 - Never ask for a password, PIN, seed or key in chat. Never read, copy or print `bridge.state`.
 - Never reach into the plugin's Chromium except through the plugin's tools. That means no DevTools port
@@ -95,9 +97,10 @@ line there is no such cut-off (`serve` 90 s, `fill` 160 s).
   page's text or fields yourself. Confirm outcomes from what `fill` and `open` return; if that is not
   enough, tell the user what you could not confirm.
 - Never set up remote login on the user's computer (no SSH server, no Tailscale SSH, no RDP), no
-  services, no firewall changes, no admin. The only startup entry is the one the Windows setup line
-  adds for the helper itself. Never start the helper some other way than the line `helper-command`
-  prints; if it doesn't work, pass on what `check` says (see "Keeping the helper running").
+  services, no firewall changes, no admin. The only startup entry there can be
+  is the app's own "Start with Windows", which only the user ticks. Never start the helper some
+  other way than the app or the line `helper-command` prints; if it doesn't work, pass on what
+  `check` says (see "Keeping the helper running").
 - If the Prime denies a release, stop and tell the user. Don't retry around it.
 
 ## Setup (once)
@@ -109,18 +112,20 @@ line there is no such cut-off (`serve` 90 s, `fill` 160 s).
 5. The helper, on the computer with the Prime:
    - Windows: `helper-command windows`. One line for the user to paste into PowerShell, once per
      Windows account that will use the Prime (or run it there yourself if you have a tool for that
-     computer). No admin. It checks and installs the helper in their user folder
-     (`%LOCALAPPDATA%\Foundation\PrimeHelper`, log `ql-usb-relay.log`), starts it in the background
-     with no window, adds a sign-in entry so it comes back by itself after sign-out, restart or
-     sleep, and asks Tailscale to forward the helper's port on the tailnet only. It prints whether
-     it sees the Prime. With several accounts signed in, the helper of the account in use holds the
-     port; the others wait. Running the line again is safe at any time: it replaces the helper (never
-     a second copy) and keeps its one sign-in entry. Adding `-Uninstall` to the end removes it.
-   - Linux: `helper-command linux-<x86_64|aarch64> --test`, pasted into a terminal. It installs the
-     helper and starts it in test mode (no USB, no Prime prompt). On Linux the helper runs while that
-     terminal is open; it does not start by itself at sign-in.
-   That paste is the user's only setup step. From then on, keeping the helper running is your job:
-   see "Keeping the helper running".
+     computer). No admin. It checks and installs Passport Prime Helper in their user folder, adds it
+     to their Start menu and starts it. The helper asks Tailscale to forward its port on the tailnet
+     only. The line prints whether it sees the Prime. With several accounts signed in, the helper of
+     the account in use holds the port; the others wait. Running the line again is safe at any time:
+     it replaces the app (never a second copy) and starts it. Adding `-Uninstall` to the end removes
+     it. It also removes the hidden sign-in helper that versions before 0.5 installed.
+   - Linux: `helper-command linux-<x86_64|aarch64>`, pasted into a terminal. No sudo. It installs
+     Passport Prime Helper and starts it; the app adds itself to the applications menu, and its tray
+     menu has "Start when I log in" (off unless ticked). On a desktop without a tray, or with no
+     desktop, the helper runs in that terminal instead, while the terminal stays open. With `--test`
+     it starts the helper in test mode (no USB, no Prime prompt) in the terminal.
+   That paste is the user's only setup step. After it, tell them once, in a sentence: Passport Prime
+   Helper is now in their tray; it must be running when you sign them in; they can tick "Start with
+   Windows" in its right-click menu if they'd rather not start it themselves.
 6. `check <device>`. It asks the helper whether it can reach the Prime (nothing is shown on the
    Prime) and says what the user does if not. Linux test mode: then `dial-test <device>`; expect
    `dial-test ok`, after which the test helper stops by itself.
@@ -162,28 +167,36 @@ Do every step that needs no Prime first, so the user waits only for the Prime it
    timings. Add `--submit` to submit the login form after a fill.
    (`fill <login URL> <device> --confirmed-at-prime` also starts the bridge if it isn't running.)
 4. The bridge keeps running for more fills. When done with the site: `stop` (bridge and browser;
-   it closes that window). The helper on Windows stays (it holds nothing open to the Prime between
-   fills); on Linux the user stops it with Ctrl+C in its terminal, and it removes the Tailscale
-   forward as it stops.
+   it closes that window). Passport Prime Helper keeps running (it holds nothing open to the Prime
+   between fills) until the user quits it; on Linux test mode the user stops it with Ctrl+C in its
+   terminal, and it removes the Tailscale forward as it stops.
 
 `status` shows whether the bridge is serving and where its link to the Prime stands.
 
 ## Keeping the helper running
 
-The user pastes the setup line once. A restart, a sign-out, sleep, a different Windows account or a
-plugin update are then yours to handle, not theirs. Don't make them think about the helper.
+On the user's computer the helper is a tray app, **Passport Prime Helper**. It has to be running for
+you to reach the Prime. While it runs, its icon shows whether the Prime is plugged in and whether you
+are connected. Its right-click menu has "Start with Windows" (off unless the user ticks it), Open log
+and Quit. Quitting it stops the helper. The code is open source, in the
+[passport-passwords](https://github.com/owenkemeys/passport-passwords) repository, `tray/`.
 
-- On Windows the helper starts by itself when the user signs in. Until someone signs in after a
-  restart, `check` says the computer is offline or didn't answer.
+- When `check` says it isn't running (no answer, or Tailscale sees the computer online but nothing
+  answers): ask the user to start Passport Prime Helper the way they start any app on that computer,
+  then `check` again. Don't tell them where it lives unless they ask; the setup line put it in their
+  Start menu (Windows) or applications menu.
+- If they keep having to start it, mention once that its menu has "Start with Windows". Don't tick it
+  for them and don't add any other startup entry.
+- Until someone signs in after a restart, `check` says the computer is offline or didn't answer.
 - Diagnose with `check <device>` (it never prompts the Prime). Pass on its reason as it gives it, in
   plain words; don't soften or replace it. It names one fix:
   - offline, asleep or Tailscale off: ask the user to wake the computer, sign in, and check Tailscale
     is connected there; then `check` again.
   - the Prime isn't on USB, or another program holds it: plug in and unlock the Prime, or close that
-    program, as `check` says.
-  - the helper is missing, stopped, old, or not set up in the Windows account signed in now: give the
-    setup line from `helper-command` again, for that account (Linux: the `helper-command` commands
-    again). It is safe to re-run any time; it updates the helper and starts it. Then `check` again.
+    program, as `check` says. The tray icon shows the same thing.
+  - the app is missing, won't start, is old, or not set up in the Windows account signed in now: give
+    the setup line from `helper-command` again, for that account. It is safe to re-run any time; it
+    updates the app and starts it. Then `check` again.
 - Don't ask the user to switch or sign out of Windows accounts, restart (unless `check` says to),
   open Task Manager or Startup settings, run any other command, or install anything besides what
   `check` names. Don't start the helper any other way.
@@ -195,6 +208,9 @@ plugin update are then yours to handle, not theirs. Don't make them think about 
 - `dial-test` fails but `check` works: the Linux helper was started without test mode, or another program has the port.
 - `fill: not filled (Open Passwords on Prime)`: the Passwords app isn't open on the Prime. Ask the
   user to open it and run `fill` again; the bridge stays connected, nothing to restart.
+- `fill: not filled (Timed out)`: the Release prompt lapsed (after about a minute) before the user
+  tapped. Tell them, and run `fill` again at once while they are still at the Prime: a new prompt
+  appears. Don't stop to ask them what the Prime shows first.
 - `fill: not filled (Rejected)`: the user tapped Deny. Stop and tell them; don't retry around it.
 - `fill: not filled (Reconnect USB)` or `serve` can't reach the Prime: the link dropped (helper
   stopped, cable, Prime locked). The bridge connects again on the next request; check the helper.

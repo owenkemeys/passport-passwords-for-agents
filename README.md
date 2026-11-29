@@ -39,14 +39,18 @@ an open question.
   page that reacted, for example "wrong password", is not submitted again. The agent confirms the
   result from the page summary the plugin returns (address, title, heading, short visible text,
   whether a password field still shows), never by inspecting the window itself.
-- **The helper is the agent's job.** The user pastes one setup line per Windows account, once.
-  After that, the helper starts at every sign-in from a shortcut in the user's Startup folder. When
-  it is missing or stopped (a restart before sign-in, a new Windows account, an update), the agent
-  diagnoses it with `check`, passes on its reason, and gives the same setup line again, which is
-  safe to re-run. No Windows service, no admin, no other way of starting it.
+- **The helper is a tray app the user can see.** The user pastes one setup line per Windows account,
+  once. It installs **Passport Prime Helper**, adds it to the Start menu and starts it. Its tray icon
+  shows whether the Prime is plugged in and whether the agent is connected; its menu has "Start with
+  Windows" (off unless the user ticks it), Open log and Quit. Nothing runs hidden and nothing starts
+  at sign-in unless the user chooses it. When the agent can't reach it, `check` says why, and the
+  agent asks the user to start the app, or gives the same setup line again if the app is missing,
+  old or won't start. No Windows service, no admin, no other way of starting it. Bluetooth to the
+  Prime is planned; the earlier Prime Bridge Bluetooth code is parked in the helper repository's
+  `tray/parked-bluetooth/` and not built.
 - **Platforms.** The agent's computer is Linux only (x86_64, aarch64). The user's computer is
-  Windows x86_64 or Linux; on Linux the helper runs in a terminal while needed and does not start
-  at sign-in. macOS is not supported on either side.
+  Windows x86_64 or Linux. On both, the helper is the Passport Prime Helper tray app; on a Linux
+  computer without a desktop tray it runs in a terminal instead. macOS is not supported on either side.
 - **What the user is told about the remaining risk.** Once, at setup or when asked: for an ordinary
   password login the password has to enter the page's field, so a malicious agent that can inspect
   that page at fill time could read it. The agent is told never to inspect the window except through
@@ -61,11 +65,12 @@ an open question.
 
 - On the agent's computer: `passwords-ql-bridge` for Linux x86_64 or aarch64, from the GitHub release
   in `plugin.config.json`. Every file is checked against the SHA-256 in `releases.json` first.
-- On your computer, only when you paste the command the agent gives you: `ql-usb-relay` and its
-  setup script from the same release, also checked against `releases.json`. They install into your
-  user folder. On Windows the helper runs in the background and starts at sign-in (a shortcut in
-  your Startup folder); `-Uninstall` on the same line removes it. No admin, no service, no firewall
-  change, no remote login.
+- On your computer, only when you paste the command the agent gives you: the Passport Prime Helper
+  tray app, the `ql-usb-relay` helper it runs, and their setup script, from the same release, also
+  checked against `releases.json`. They install into your user folder. On Windows the tray app is in
+  your Start menu and runs until you quit it; it starts with Windows only if you tick that in its
+  menu. `-Uninstall` on the same line removes it. No admin, no service, no firewall change, no
+  remote login.
 - Nothing is sent anywhere except over your own Tailscale network between those two computers.
   No telemetry. Passwords go from the Prime into the page, never through the chat.
 
@@ -74,8 +79,8 @@ an open question.
 | Where | Supported | Checked |
 | --- | --- | --- |
 | Agent's computer, Linux x86_64 or aarch64 | yes | bridge install and dial-test on both |
-| Your computer, Windows x86_64 | yes | setup line, sign-in start and account switching under pwsh on Linux; real laptop |
-| Your computer, Linux x86_64 or aarch64 | yes (helper runs in a terminal; no start at sign-in) | `test/linux-helper-flow.sh` on both, test mode, no USB |
+| Your computer, Windows x86_64 | yes | setup line under pwsh on Linux; real laptop: setup line, tray app, Start with Windows, a fill |
+| Your computer, Linux x86_64 or aarch64 | yes (tray app; in a terminal where there is no desktop tray) | tray app started under a virtual display in CI on both; `test/linux-helper-flow.sh`, test mode, no USB; not yet on a real Linux desktop |
 | Your computer, macOS | **no** | no macOS build of `ql-usb-relay`; `helper-command` refuses it |
 | Agent's computer, macOS or Windows | **no** | no bridge build |
 
