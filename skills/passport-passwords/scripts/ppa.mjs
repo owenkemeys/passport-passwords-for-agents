@@ -651,6 +651,19 @@ export function extensionSettings(bridgeWs = BRIDGE_WS) {
   return { developerMode: true, transportKind: "ws", wsServerUrl: `ws://${bridgeWs}` };
 }
 
+// Turn off Chrome's built-in password manager in this profile, so a fill is not offered for local save.
+export function disableBuiltInPasswordSaving(profile) {
+  const file = path.join(profile, "Default", "Preferences");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  let prefs = {};
+  try { prefs = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
+  if (!prefs || typeof prefs !== "object") prefs = {};
+  prefs.credentials_enable_service = false;
+  prefs.credentials_enable_autosignin = false;
+  prefs.profile = { ...prefs.profile, password_manager_enabled: false, password_manager_leak_detection: false };
+  fs.writeFileSync(file, JSON.stringify(prefs));
+}
+
 // A Chromium that honours --load-extension: PPA_BROWSER, one on PATH, or Playwright's own download
 // (which many agent boxes already have). Branded Google Chrome is skipped on purpose.
 export function findChromium(env = process.env, home = os.homedir()) {
@@ -687,8 +700,10 @@ async function browser() {
     fs.cpSync(path.join(ROOT, "extension"), f.ext, { recursive: true });
     const bin = findChromium();
     if (!bin) throw new Error("no Chromium found. Branded Google Chrome ignores --load-extension, so it can't be used. Install Chromium or Chrome for Testing (for example `npx playwright install chromium`), or set PPA_BROWSER to its path");
+    disableBuiltInPasswordSaving(f.profile);
     const args = [`--user-data-dir=${f.profile}`, `--load-extension=${f.ext}`, `--disable-extensions-except=${f.ext}`,
-      "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${DEVTOOLS_PORT}`, "--no-first-run", "--no-default-browser-check"];
+      "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${DEVTOOLS_PORT}`, "--no-first-run", "--no-default-browser-check",
+      "--disable-sync"];
     if (!process.env.DISPLAY && process.platform === "linux") args.push("--headless=new");
     // Chromium writes crash reports under ~/.config even with its own profile; keep it all in the data folder.
     const env = { ...process.env, XDG_CONFIG_HOME: path.join(f.d, "config"), XDG_CACHE_HOME: path.join(f.d, "cache") };
@@ -710,7 +725,7 @@ async function browser() {
     await page.close();
     for (const [k, v] of Object.entries(want)) if (got?.[k] !== v) throw new Error(`the extension did not keep its setting ${k}`);
   } finally { cdp.close(); }
-  return `${started} with the Passwords extension (ID ${id}), set up for the bridge at ws://${BRIDGE_WS}. DevTools on 127.0.0.1:${DEVTOOLS_PORT}. No Prime prompt.`;
+  return `${started} with the Passwords extension (ID ${id}), set up for the bridge at ws://${BRIDGE_WS}. Chrome's password manager and password save/sync are off, so it will not offer to save a password locally. DevTools on 127.0.0.1:${DEVTOOLS_PORT}. No Prime prompt.`;
 }
 
 // ---- fill --------------------------------------------------------------------------------------------
@@ -937,7 +952,7 @@ export function toolListing([name, description, props, , required]) {
 // Keep it in step with skills/passport-passwords/SKILL.md.
 export const INSTRUCTIONS = `Passport Prime autofill: log in to sites with passwords the user releases on their Passport Prime, which is plugged into THEIR computer (usually a laptop), not this one.
 
-WHERE THE PASSWORD GOES: this plugin starts its own separate Chromium on this computer with the Passwords extension loaded (foundation_prime_browser, foundation_prime_open, foundation_prime_fill). That Chromium is the supported way for every agent, including Grok Bot. The password goes from the Prime into the login page inside that Chromium, and nowhere else. It does not replace or change any browser the user uses, and it will NOT fill a page in your own desktop browser or in the user's browser unless that browser has this extension loaded and set up for the bridge, which this plugin does not do. So open the login page with foundation_prime_open and fill it with foundation_prime_fill; do not navigate your own browser to it and expect a fill.
+WHERE THE PASSWORD GOES: this plugin starts its own separate Chromium on this computer with the Passwords extension loaded (foundation_prime_browser, foundation_prime_open, foundation_prime_fill). That Chromium is the supported way for every agent, including Grok Bot. The password goes from the Prime into the login page inside that Chromium, and nowhere else. Chrome's password manager and save/sync are already off there, so it does not offer to save the password locally. It does not replace or change any browser the user uses, and it will NOT fill a page in your own desktop browser or in the user's browser unless that browser has this extension loaded and set up for the bridge, which this plugin does not do. So open the login page with foundation_prime_open and fill it with foundation_prime_fill; do not navigate your own browser to it and expect a fill.
 
 RULES: Never call foundation_prime_invite, foundation_prime_serve or foundation_prime_fill until the user has told you they are at the Prime, unlocked, with the Passwords app open on it. They need user_confirmed_at_prime: true and refuse without it. The Allow or Release prompt on the Prime times out after about 5 minutes, so tell the user what they will tap first. Never ask for a password, PIN, seed or key in chat. Never read, copy or print bridge.state. Never read a filled password field back out of the page; foundation_prime_fill reports only filled or not and field lengths, then just submit the form (submit: true). Never reach into the plugin's Chromium except through the plugin's tools: no DevTools port (9222), CDP, websocket or curl to it, no screenshots, no page scripts, no reading page text yourself. To confirm a sign-in, use what foundation_prime_fill (with submit) returns about the page it ended on (address, title, heading, visible text, whether a password field is still showing), and foundation_prime_open returns the same for a page before the fill. If that is not enough, tell the user what you could not confirm instead of looking yourself. Never set up remote login, services, startup entries or firewall changes on the user's computer. If the Prime denies a release (not filled, Rejected), stop and tell the user; do not retry around it.
 

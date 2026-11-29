@@ -21,6 +21,16 @@ node "$ppa" browser | tee "$W/browser.out"
 grep -q "set up for the bridge at ws://127.0.0.1:19877" "$W/browser.out" || fail "browser"
 node "$ppa" browser | grep -q "already running" || fail "browser is not reused"
 echo "ok: browser started, extension set up for the bridge, and reused on a second run"
+node --input-type=module - "$PPA_DATA/chrome-profile/Default/Preferences" <<'JS'
+import assert from "node:assert/strict";
+import fs from "node:fs";
+const prefs = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+assert.equal(prefs.credentials_enable_service, false);
+assert.equal(prefs.credentials_enable_autosignin, false);
+assert.equal(prefs.profile.password_manager_enabled, false);
+assert.equal(prefs.profile.password_manager_leak_detection, false);
+console.log("ok: Chrome kept password manager off in the fill profile");
+JS
 
 refused=$(node "$ppa" fill http://127.0.0.1:18089/ 2>&1 || true)
 grep -q -- "--confirmed-at-prime" <<<"$refused" || fail "fill ran without --confirmed-at-prime"

@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import zlib from "node:zlib";
-import { INSTRUCTIONS, TOOLS, findChromium, gate, helperProblem, pairingStatus, probeHelper, reach, bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
+import { INSTRUCTIONS, TOOLS, disableBuiltInPasswordSaving, findChromium, gate, helperProblem, pairingStatus, probeHelper, reach, bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
 
 const ppa = path.resolve("skills/passport-passwords/scripts/ppa.mjs");
 const releases = JSON.parse(fs.readFileSync("releases.json", "utf8"));
@@ -318,7 +318,7 @@ test("the MCP instructions carry the rules, the order, and where the password la
   assert.equal(text, INSTRUCTIONS);
   for (const re of [
     /own separate Chromium/, /supported way for every agent, including Grok Bot/,
-    /goes from the Prime into the login page inside that Chromium, and nowhere else/,
+    /goes from the Prime into the login page inside that Chromium, and nowhere else/, /password manager and save\/sync are already off/,
     /does not replace or change any browser/, /will NOT fill a page in your own desktop browser/,
     /user_confirmed_at_prime: true/, /Passwords app open/, /about 5 minutes/, /Never read a filled password field back/, /Never reach into the plugin's Chromium except through the plugin's tools/, /no DevTools port \(9222\), CDP/, /whether a password field is still showing/,
     /Never ask for a password, PIN, seed or key in chat/, /about 40 s at most/, /call fill again with the same url/, /never clicks twice/, /bridge\.state/, /Rejected/, /Open Passwords on Prime/,
@@ -330,6 +330,24 @@ test("the MCP instructions carry the rules, the order, and where the password la
   for (const re of [/## Which browser the password lands in/, /supported path\s+for every agent, including Grok Bot/, /nowhere else/, /will \*\*not\*\* be filled/, /does not replace or change any browser/, /Never reach into the plugin's Chromium except through the plugin's tools/, /title, main heading/]) assert.match(skill, re);
   for (const n of ["foundation_prime_fill", "foundation_prime_open", "foundation_prime_browser"]) assert.match(TOOLS.find((t) => t[0] === n)[1], /DevTools/, n);
   assert.ok(text.length < 4500, `instructions are ${text.length} characters`);
+});
+
+test("the fill profile has Chrome's password manager and leak checks turned off, without clobbering other prefs", () => {
+  const profile = path.join(tmp("ppa-profile-"), "chrome-profile");
+  fs.mkdirSync(path.join(profile, "Default"), { recursive: true });
+  fs.writeFileSync(path.join(profile, "Default", "Preferences"), JSON.stringify({ some_other_pref: true, profile: { name: "keep-me" } }));
+  disableBuiltInPasswordSaving(profile);
+  const prefs = JSON.parse(fs.readFileSync(path.join(profile, "Default", "Preferences"), "utf8"));
+  assert.equal(prefs.credentials_enable_service, false);
+  assert.equal(prefs.credentials_enable_autosignin, false);
+  assert.equal(prefs.profile.password_manager_enabled, false);
+  assert.equal(prefs.profile.password_manager_leak_detection, false);
+  assert.equal(prefs.some_other_pref, true);
+  assert.equal(prefs.profile.name, "keep-me");
+  const fresh = tmp("ppa-profile-fresh-");
+  disableBuiltInPasswordSaving(path.join(fresh, "chrome-profile"));
+  const created = JSON.parse(fs.readFileSync(path.join(fresh, "chrome-profile", "Default", "Preferences"), "utf8"));
+  assert.equal(created.credentials_enable_service, false);
 });
 
 test("a Chromium is found from PPA_BROWSER or Playwright's download, newest first", () => {

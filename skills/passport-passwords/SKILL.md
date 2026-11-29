@@ -24,7 +24,9 @@ Use the plugin's own Chromium: `browser`, `open <url>`, `fill <url>`. That is th
 for every agent, including Grok Bot and agents on a server with no desktop. `browser` starts a
 separate Chromium on the agent's computer with the Passwords extension loaded and already set up
 for the bridge. The password goes from the Prime into the login page inside **that** Chromium, and
-nowhere else.
+nowhere else. That Chromium is started with Chrome's password manager and password save/sync already
+off, so it does not offer to save the password locally. It is still a normal browser for using the
+site afterwards.
 
 It does not replace or change any browser the user or the agent already uses. A page open in your
 own desktop browser, or in the user's browser, will **not** be filled: that browser does not have
