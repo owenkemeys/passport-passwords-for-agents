@@ -32,10 +32,15 @@ It does not replace or change any browser the user or the agent already uses. A 
 own desktop browser, or in the user's browser, will **not** be filled: that browser does not have
 the extension, and this plugin doesn't put it there; loading it into another browser yourself is
 not a supported path. So open the login page with `open` and fill it with `fill`, then carry on
-from that page in the same window. `fill --submit` submits it and returns the page it ends on
-(address without its query, title, main heading, a few hundred characters of visible text, and
-whether a password field is still showing), never any field value. That is how you confirm the
-sign-in. `open` returns the title and heading of the page it opened. Don't confirm by looking at the browser yourself (see Rules).
+from that page in the same window. After sign-in the session stays in that window; this release
+does not move it into any other browser. `fill --submit` submits the login the way a user would:
+the form's own submit, or Enter in the password field when there is no form. If the page doesn't
+react at all (no new page, no change in its text, password still filled in), it clicks the page's
+visible login button once (Log in, Sign in, Continue, Next; never a sign-in with another account,
+sign-up or forgot-password link). A page that reacted, for example with "wrong password", is never
+submitted twice. It says which it did, and returns the page it ends on (address without its query,
+title, main heading, a few hundred characters of visible text, and whether a password field is
+still showing), never any field value. That is how you confirm the sign-in. `open` returns the title and heading of the page it opened. Don't confirm by looking at the browser yourself (see Rules).
 
 ## What to tell the user
 
@@ -92,7 +97,7 @@ line there is no such cut-off (`serve` 90 s, `fill` 160 s).
 - Never set up remote login on the user's computer (no SSH server, no Tailscale SSH, no RDP), no
   services, no firewall changes, no admin. The only startup entry is the one the Windows setup line
   adds for the helper itself. Never start the helper some other way than the line `helper-command`
-  prints; if it doesn't work, pass on what `check` says.
+  prints; if it doesn't work, pass on what `check` says (see "Keeping the helper running").
 - If the Prime denies a release, stop and tell the user. Don't retry around it.
 
 ## Setup (once)
@@ -109,9 +114,13 @@ line there is no such cut-off (`serve` 90 s, `fill` 160 s).
      with no window, adds a sign-in entry so it comes back by itself after sign-out, restart or
      sleep, and asks Tailscale to forward the helper's port on the tailnet only. It prints whether
      it sees the Prime. With several accounts signed in, the helper of the account in use holds the
-     port; the others wait. Running the line again updates it; adding `-Uninstall` to the end removes it.
+     port; the others wait. Running the line again is safe at any time: it replaces the helper (never
+     a second copy) and keeps its one sign-in entry. Adding `-Uninstall` to the end removes it.
    - Linux: `helper-command linux-<x86_64|aarch64> --test`, pasted into a terminal. It installs the
-     helper and starts it in test mode (no USB, no Prime prompt).
+     helper and starts it in test mode (no USB, no Prime prompt). On Linux the helper runs while that
+     terminal is open; it does not start by itself at sign-in.
+   That paste is the user's only setup step. From then on, keeping the helper running is your job:
+   see "Keeping the helper running".
 6. `check <device>`. It asks the helper whether it can reach the Prime (nothing is shown on the
    Prime) and says what the user does if not. Linux test mode: then `dial-test <device>`; expect
    `dial-test ok`, after which the test helper stops by itself.
@@ -159,14 +168,30 @@ Do every step that needs no Prime first, so the user waits only for the Prime it
 
 `status` shows whether the bridge is serving and where its link to the Prime stands.
 
+## Keeping the helper running
+
+The user pastes the setup line once. A restart, a sign-out, sleep, a different Windows account or a
+plugin update are then yours to handle, not theirs. Don't make them think about the helper.
+
+- On Windows the helper starts by itself when the user signs in. Until someone signs in after a
+  restart, `check` says the computer is offline or didn't answer.
+- Diagnose with `check <device>` (it never prompts the Prime). Pass on its reason as it gives it, in
+  plain words; don't soften or replace it. It names one fix:
+  - offline, asleep or Tailscale off: ask the user to wake the computer, sign in, and check Tailscale
+    is connected there; then `check` again.
+  - the Prime isn't on USB, or another program holds it: plug in and unlock the Prime, or close that
+    program, as `check` says.
+  - the helper is missing, stopped, old, or not set up in the Windows account signed in now: give the
+    setup line from `helper-command` again, for that account (Linux: the `helper-command` commands
+    again). It is safe to re-run any time; it updates the helper and starts it. Then `check` again.
+- Don't ask the user to switch or sign out of Windows accounts, restart (unless `check` says to),
+  open Task Manager or Startup settings, run any other command, or install anything besides what
+  `check` names. Don't start the helper any other way.
+
 ## When it fails
 
-- `check`, `invite` or `serve` say the helper can't reach the Prime, or no helper answered: pass on
-  what they say to tell the user. It names the fix: plug in and unlock the Prime, close another
-  program using it, run the setup line in the Windows account signed in now, or run it again to
-  update an older helper. Don't start the helper any other way.
-- `check` says the computer did not answer: it is asleep or offline, Tailscale isn't running there,
-  or the helper isn't set up yet.
+- `check`, `invite` or `serve` say the helper can't reach the Prime, or didn't answer: see "Keeping
+  the helper running".
 - `dial-test` fails but `check` works: the Linux helper was started without test mode, or another program has the port.
 - `fill: not filled (Open Passwords on Prime)`: the Passwords app isn't open on the Prime. Ask the
   user to open it and run `fill` again; the bridge stays connected, nothing to restart.
@@ -178,5 +203,6 @@ Do every step that needs no Prime first, so the user waits only for the Prime it
 - No page opened on the user's computer: the helper is older than release v0.2.0 (re-run
   `helper-command`), or it runs without a desktop session. Show the image, or the text code.
 - The Prime won't read a text code: chat bubbles space lines too far apart. Show the image instead.
-- No build for this platform: Linux x86_64/aarch64 servers and Windows/Linux user computers only for
-  now. A Mac can't be the user's computer yet: say so plainly rather than trying to build the helper.
+- No build for this platform: the agent's computer must be Linux (x86_64 or aarch64); the user's
+  computer must be Windows (x86_64) or Linux. macOS isn't supported on either side in this release:
+  say so plainly rather than trying to build the helper or the bridge.

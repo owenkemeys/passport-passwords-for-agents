@@ -44,7 +44,7 @@ grep -q "page already open" "$W/fill.out" || fail "fill did not use the page ope
 grep -q "^fill: filled" "$W/fill.out" || fail "not filled"
 grep -q "username field: 17 characters; password field: 24 characters" "$W/fill.out" || fail "field lengths"
 grep -q "click to the release request leaving the bridge" "$W/fill.out" || fail "no timing"
-grep -q "^submitted\." "$W/fill.out" || fail "submit"
+grep -q "^submitted the login form\.$" "$W/fill.out" || fail "submit"
 grep -q "^page: http://127.0.0.1:18089/done$" "$W/fill.out" || fail "the page after submit was not reported (without its query)"
 grep -q "^title: Stand-in account" "$W/fill.out" || fail "title after submit"
 grep -q "^heading: Welcome back, Alex" "$W/fill.out" || fail "heading after submit"
@@ -127,3 +127,33 @@ grep -q "^fill: filled" "$W/mcp2.out" || fail "second call not filled"
 grep -q "^heading: Welcome back, Alex" "$W/mcp2.out" || fail "second call did not submit and report the page"
 [ "$(grep -c "(release_credential) sent to Passport" "$PPA_DATA/serve.log")" = 1 ] || fail "the Prime was asked more than once"
 echo "ok: a slow tap returns early, the next call picks the same request up, and the Prime was asked once"
+
+# Submit on pages where the form's own submit doesn't sign in: a script Log In button, and no form at
+# all. Today's form submit (or Enter) leaves them as they were; fill must then click the visible login
+# button, not a decoy (Sign in with Google, Forgot password). And an ordinary form that answers
+# "Incorrect password" must be submitted once, never clicked again.
+kill "$standin"; wait "$standin" 2>/dev/null || true
+rm -f "$PPA_DATA/serve.log"
+node "$here/test/standin-bridge.mjs" 18089 19877 "$PPA_DATA/serve.log" & standin=$!
+sleep 0.5
+for p in script-button no-form; do
+  node "$ppa" open "http://127.0.0.1:18089/$p" > /dev/null
+  node "$ppa" fill "http://127.0.0.1:18089/$p" --confirmed-at-prime --submit | tee "$W/submit-$p.out"
+  grep -q "^fill: filled" "$W/submit-$p.out" || fail "$p: not filled"
+  grep -q "^password field still showing: no" "$W/submit-$p.out" || fail "$p: still on the login page"
+  grep -q "^heading: Welcome back, Alex" "$W/submit-$p.out" || fail "$p: not signed in"
+  grep -q "page signed in via $p" "$PPA_DATA/serve.log" || fail "$p: the login button was not what signed in"
+  grep -q "not-a-real-password" "$W/submit-$p.out" && fail "$p: the password value was printed"
+done
+grep -q '^submitted the login form, but the page did not change, so clicked its visible "Log In" button\.$' "$W/submit-script-button.out" || fail "script-button: did not say it clicked Log In"
+grep -q '^pressed Enter in the password field (the page has no form), but the page did not change, so clicked its visible "Sign in" button\.$' "$W/submit-no-form.out" || fail "no-form: did not say it clicked Sign in"
+grep -q "page decoy" "$PPA_DATA/serve.log" && fail "a decoy button was clicked"
+echo "ok: where the form submit or Enter left the login page as it was, fill clicked the visible login button (not a decoy) and signed in"
+
+node "$ppa" open http://127.0.0.1:18089/wrong-password > /dev/null
+node "$ppa" fill http://127.0.0.1:18089/wrong-password --confirmed-at-prime --submit | tee "$W/submit-wrong.out"
+grep -q "^submitted the login form\.$" "$W/submit-wrong.out" || fail "wrong-password: not submitted once, plainly"
+grep -q "^visible text: .*Incorrect password" "$W/submit-wrong.out" || fail "wrong-password: the page's answer was not reported"
+grep -q "^password field still showing: yes" "$W/submit-wrong.out" || fail "wrong-password: password-field flag"
+[ "$(grep -c "page attempt wrong-password" "$PPA_DATA/serve.log")" = 1 ] || fail "wrong-password: the login was tried $(grep -c "page attempt wrong-password" "$PPA_DATA/serve.log") times"
+echo "ok: a page that answers the submit (Incorrect password) is submitted once, not clicked again, and its answer is reported"

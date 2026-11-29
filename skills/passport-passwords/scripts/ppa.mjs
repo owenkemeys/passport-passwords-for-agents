@@ -168,7 +168,9 @@ export function probeHelper(host, port = PORT, ms = 15000) {
   });
 }
 
-const SETUP_AGAIN = (device) => `Have the user run the setup line from helper-command on ${device} again (once; it updates the helper and it then starts by itself at every sign-in).`;
+// The one repair for a helper that is missing, stopped or old, whatever the reason (a new Windows account,
+// a removed Startup entry, an update): the same setup line, which is safe to run again.
+const SETUP_AGAIN = (device) => `Give the user the setup line from helper-command for ${device} again, to run in the account signed in there now. It is safe to run again: it updates the helper and starts it (on Windows it also starts by itself at every sign-in after that).`;
 
 // What a probe result means for the user, with the fix; null when the helper can reach the Prime.
 export function helperProblem(device, r) {
@@ -341,7 +343,7 @@ function tailscalePoke(host) {
 // dead tailnet path with no timeout and no log, so ask first and say why when it fails. A path that went
 // stale (this computer was paused, the laptop slept) usually recovers within seconds once poked, so keep
 // trying with short attempts until the limit instead of giving up after one.
-export function reach(device, host, limitMs = 20000, port = PORT, poke = tailscalePoke) {
+export function reach(device, host, limitMs = 20000, port = PORT, poke = tailscalePoke, online = peerOnline) {
   const end = Date.now() + limitMs;
   const once = (ms) => new Promise((resolve) => {
     const sock = net.connect({ host, port, timeout: ms });
@@ -358,8 +360,24 @@ export function reach(device, host, limitMs = 20000, port = PORT, poke = tailsca
       if (!why) return;
       if (Date.now() < end) await sleep(500);
     } while (Date.now() < end);
-    throw new Error(`${device} (${host}:${port}) did not answer within ${Math.round(limitMs / 1000)} s, after ${tries} tries (${why}). Nothing was started and nothing was shown on the Prime. Either the helper isn't set up on ${device} (helper-command gives the one line the user runs there once), ${device} is asleep or offline, or this computer's Tailscale path to it has gone stale (for example after this computer was paused): wait a minute and try again, or run check ${device}.`);
+    throw new Error(unreachable(device, `${host}:${port}`, Math.round(limitMs / 1000), tries, why, online(host)));
   })();
+}
+
+// Whether Tailscale here sees the device online: true, false, or null when it can't say.
+function peerOnline(host) {
+  try {
+    const p = Object.values(tailscaleStatus().Peer || {}).find((x) => (x.TailscaleIPs || []).includes(host));
+    return p ? p.Online === true : null;
+  } catch { return null; }
+}
+
+// Why the helper's port did not answer, and the one thing to do about it.
+export function unreachable(device, where, secs, tries, why, online) {
+  const head = `${device} (${where}) did not answer within ${secs} s, after ${tries} tries (${why}). Nothing was started and nothing was shown on the Prime.`;
+  if (online === false) return `${head} Tailscale here sees ${device} as offline: it is asleep or shut down, nobody has signed in to it since it started, or Tailscale isn't running there. Ask the user to wake ${device}, sign in, and check that Tailscale is connected there, then run check ${device} again. Once it is online, if check still gets no answer, ${SETUP_AGAIN(device).replace(/^G/, "g")}`;
+  const state = online ? `Tailscale here sees ${device} as online, so the helper is not running in the account signed in there (never set up in that account, or removed).` : `The helper is not running in the account signed in on ${device}, or ${device} is asleep or offline.`;
+  return `${head} ${state} If this computer was just paused or ${device} just woke up, the Tailscale path may be stale: wait a minute and run check ${device} again first. If it still doesn't answer, ${SETUP_AGAIN(device).replace(/^G/, "g")}`;
 }
 
 function stopInvite(f) {
@@ -800,6 +818,103 @@ async function pageSummary(page, settleMs = 6000) {
   return lines.join("\n");
 }
 
+// ---- submit ---------------------------------------------------------------------------------------
+//
+// The scripts below run in the page, from this script, never from the agent. They report only whether
+// the password field is showing and still filled in, never what is in it.
+
+// Where the page stands, to tell whether a submit did anything: a mark that a navigation clears, the
+// address, a fingerprint of the visible text (input values are not part of it), and the password field.
+const LOGIN_STATE_JS = `(() => {
+  const pw = [...document.querySelectorAll('input[type="password"]')].find((e) => e.getClientRects().length > 0) || null;
+  const t = document.body ? document.body.innerText : "";
+  let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0;
+  return { marked: window.__ppaSubmitMark === true, where: location.origin + location.pathname, text: h,
+    passwordShown: !!pw, passwordFilled: !!(pw && pw.value.length) };
+})()`;
+
+// The page's own submit, as Enter in the password field would do it: the form's submit, with its
+// visible submit button as the submitter. Without a form, the caller presses Enter in the field.
+const FORM_SUBMIT_JS = `(() => {
+  window.__ppaSubmitMark = true;
+  const pw = [...document.querySelectorAll('input[type="password"]')].find((e) => e.getClientRects().length > 0) || document.querySelector('input[type="password"]');
+  if (!pw) return "none";
+  if (!pw.form) { pw.focus(); return "enter"; }
+  const sub = [...pw.form.elements].find((e) => e.matches('button:not([type]), button[type="submit"], input[type="submit"], input[type="image"]') && e.getClientRects().length > 0 && !e.disabled);
+  pw.form.requestSubmit(sub || undefined);
+  return "form";
+})()`;
+
+// The visible button that signs in: labelled Log in, Sign in, Continue, Submit or Next, not a
+// sign-in with another account, sign-up or recovery link. The one in the password field's form first,
+// then the nearest after the field. Returns its label and the middle of it on screen, or null.
+export const LOGIN_BUTTON_JS = `(() => {
+  const GOOD = /\\b(log ?in|sign ?in|login|signin|log on|continue|submit|next)\\b/i;
+  const BAD = /\\b(with|google|apple|facebook|microsoft|github|twitter|linkedin|sso|single sign|passkey|security key|forgot|reset|recover|create|sign ?up|register|join|cancel|back|help|passport)\\b/i;
+  const shown = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden" && getComputedStyle(e).pointerEvents !== "none";
+  const label = (e) => ((e.tagName === "INPUT" ? e.value : e.innerText) || e.getAttribute("aria-label") || e.title || "").replace(/\\s+/g, " ").trim();
+  const pw = [...document.querySelectorAll('input[type="password"]')].find(shown);
+  if (!pw) return null;
+  const all = [...document.querySelectorAll('button, input[type="submit"], input[type="button"], [role="button"], a')]
+    .filter((e) => shown(e) && !e.disabled && e.getAttribute("aria-disabled") !== "true" && e.getAttribute("aria-busy") !== "true")
+    .filter((e) => { const l = label(e); return l && l.length <= 40 && GOOD.test(l) && !BAD.test(l); });
+  const after = (e) => (pw.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  const score = (e) => (pw.form && (e.form === pw.form || pw.form.contains(e)) ? 0 : after(e) ? 1 : 2);
+  const order = all.map((e, i) => [e, i]).sort((a, b) => score(a[0]) - score(b[0]) || (after(a[0]) ? a[1] - b[1] : b[1] - a[1]));
+  const el = order.length ? order[0][0] : null;
+  if (!el) return null;
+  el.scrollIntoView({ block: "center", inline: "center" });
+  const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+  const at = document.elementFromPoint(x, y);
+  window.__ppaLoginButton = el;
+  window.__ppaSubmitMark = true;
+  return { label: label(el), x, y, onTop: !!at && (at === el || el.contains(at)) };
+})()`;
+
+async function clickAt(page, x, y) {
+  for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+    await page.tab("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? "none" : "left", clickCount: 1 });
+  }
+}
+
+// Waits up to `ms` for the page to react to a submit: it navigated, its visible text changed, or the
+// password field went away or was emptied. Returns the state then, with `reacted`.
+async function waitForReaction(page, before, ms) {
+  let now = before;
+  for (const end = Date.now() + ms; Date.now() < end;) {
+    await sleep(200);
+    now = await page.evaluate(LOGIN_STATE_JS).catch(() => null);
+    if (!now) return { reacted: true }; // between pages
+    if (!now.marked || now.where !== before.where || now.text !== before.text || !now.passwordShown || !now.passwordFilled) return { ...now, reacted: true };
+  }
+  return { ...now, reacted: false };
+}
+
+// Submits the login after a fill, the way a user would, and says how. First the page's own submit
+// (the form's submit, or Enter in the password field when there is no form). If the page did not
+// react at all (no navigation, same visible text, password still showing and filled in), it clicks
+// the visible login button once: many sites sign in from a script on a button, not a form submit.
+// A page that reacted is never submitted again, so a wrong password is not tried twice.
+async function submitLogin(page, waitMs = Number(process.env.PPA_SUBMIT_WAIT_MS) || 3000) {
+  const before = await page.evaluate(LOGIN_STATE_JS);
+  const how = await page.evaluate(FORM_SUBMIT_JS).catch(() => "form"); // a submit that navigates at once can cut the reply off
+  if (how === "enter") {
+    for (const type of ["keyDown", "keyUp"]) {
+      await page.tab("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, ...(type === "keyDown" ? { text: "\r" } : {}) });
+    }
+  }
+  const first = how === "form" ? "submitted the login form" : how === "enter" ? "pressed Enter in the password field (the page has no form)" : "found no password field to submit";
+  if (how === "none") return first;
+  const r = await waitForReaction(page, { ...before, marked: true }, waitMs);
+  if (r.reacted) return `${first}.`;
+  const button = await page.evaluate(LOGIN_BUTTON_JS).catch(() => null);
+  if (!button) return `${first}, but the page did not change, and it has no visible login button to click. The sign-in may not have gone through: say so to the user.`;
+  if (button.onTop) await clickAt(page, button.x, button.y);
+  else await page.evaluate("window.__ppaLoginButton.click()");
+  await sleep(300);
+  return `${first}, but the page did not change, so clicked its visible "${button.label}" button.`;
+}
+
 // Opens the login page ahead of the fill, so nothing is left to load once the user is at the Prime.
 async function openPage(url) {
   if (!/^https?:\/\//.test(url || "")) throw new Error("open needs the login page's URL (http or https)");
@@ -890,9 +1005,8 @@ async function fill(url, device, opts) {
       })()`);
       out.push(`username field: ${lengths.user ?? "none found"} characters; password field: ${lengths.password} characters`);
       if (opts.submit) {
-        await page.evaluate(`(() => { const pw = document.querySelector('input[type="password"]'); pw.form ? pw.form.requestSubmit() : pw.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
-        await sleep(800);
-        out.push("submitted. The page now (this is how to confirm the sign-in: do not look at the browser yourself):");
+        out.push(await submitLogin(page));
+        out.push("The page now (this is how to confirm the sign-in: do not look at the browser yourself):");
         out.push(await pageSummary(page));
       }
     } else if (failed) {
@@ -937,7 +1051,7 @@ export const TOOLS = [
   // They refuse unless the caller passes user_confirmed_at_prime: true.
   ["foundation_prime_invite", "PROMPTS THE PRIME. Pair this computer with the Prime: the helper opens a QR code in a browser on the user's computer, and the user scans it with the Prime (Settings > Quantum Link > Connect new peer > Scan a code). Returns within seconds, once the code is showing (or says why it could not reach the helper); then run foundation_prime_status until it says paired. Refuses unless user_confirmed_at_prime is true: only pass true after the user said they are at the Prime. The pairing code lapses after 10 minutes.", { device: { type: "string", description: "Tailscale device the Prime is plugged into (see foundation_prime_devices)" }, user_confirmed_at_prime: CONFIRM }, (a) => invite(a.device, gate(a)), ["device"]],
   ["foundation_prime_serve", "PROMPTS THE PRIME. Start the bridge in the background and connect to the Prime; the first time ever, the Prime asks the user to Allow this computer (times out after about 5 minutes). Returns once connected, or after about 40 s saying it is still waiting for the user's Allow tap (the bridge keeps running): then run foundation_prime_status until it says connected, or call serve again. Do foundation_prime_browser and foundation_prime_open first. Refuses unless user_confirmed_at_prime is true: only pass true after the user said they are at the Prime, unlocked, with the Passwords app open.", { device: { type: "string", description: "Tailscale device the Prime is plugged into" }, user_confirmed_at_prime: CONFIRM }, (a) => serve(a.device, gate(a)), ["device"]],
-  ["foundation_prime_fill", "PROMPTS THE PRIME. Click Fill with Passport on the login page in the plugin's own Chromium, so the Prime shows a Release prompt for that site (the user checks the site and taps Release; it times out after about 5 minutes). Waits for the tap, but returns after about 40 s with \"still waiting\" if the user hasn't tapped yet: then call fill again with the same url, which picks up the same request and does not click again. Returns: filled or not, the username and password field lengths, timings, and (with submit) the page it ends on: its address (no query), title, main heading, a few hundred characters of visible text, and whether a password field is still showing. Use that to confirm the sign-in. Never returns field values; never read the filled field back, and never look at the plugin's browser any other way (no DevTools, CDP, screenshots or page scripts). Needs the bridge running (foundation_prime_serve). Refuses unless user_confirmed_at_prime is true.", { url: { type: "string", description: "The login page's http(s) URL, as opened with foundation_prime_open" }, device: { type: "string", description: "Only needed if the bridge is not running yet" }, submit: { type: "boolean", description: "Submit the login form after a successful fill" }, user_confirmed_at_prime: CONFIRM }, (a) => fill(a.url, a.device, gate(a, { submit: a.submit === true })), ["url"]],
+  ["foundation_prime_fill", "PROMPTS THE PRIME. Click Fill with Passport on the login page in the plugin's own Chromium, so the Prime shows a Release prompt for that site (the user checks the site and taps Release; it times out after about 5 minutes). Waits for the tap, but returns after about 40 s with \"still waiting\" if the user hasn't tapped yet: then call fill again with the same url, which picks up the same request and does not click again. Returns: filled or not, the username and password field lengths, timings, and (with submit) the page it ends on: its address (no query), title, main heading, a few hundred characters of visible text, and whether a password field is still showing. Use that to confirm the sign-in. Never returns field values; never read the filled field back, and never look at the plugin's browser any other way (no DevTools, CDP, screenshots or page scripts). Needs the bridge running (foundation_prime_serve). Refuses unless user_confirmed_at_prime is true.", { url: { type: "string", description: "The login page's http(s) URL, as opened with foundation_prime_open" }, device: { type: "string", description: "Only needed if the bridge is not running yet" }, submit: { type: "boolean", description: "After a successful fill, submit the login as a user would (the form's submit, or Enter); if the page does not react, click its visible login button once. Says which it did" }, user_confirmed_at_prime: CONFIRM }, (a) => fill(a.url, a.device, gate(a, { submit: a.submit === true })), ["url"]],
   ["foundation_prime_stop", "Stop the bridge and the plugin's Chromium. Never prompts the Prime.", {}, () => stop()],
   ["foundation_prime_dial_test", "Echo one record through the helper started in test mode. Never prompts the Prime.", { device: { type: "string" } }, (a) => dialTest(a.device)],
 ];
@@ -952,17 +1066,19 @@ export function toolListing([name, description, props, , required]) {
 // Keep it in step with skills/passport-passwords/SKILL.md.
 export const INSTRUCTIONS = `Passport Prime autofill: log in with passwords the user releases on their Passport Prime, plugged into THEIR computer (usually a laptop), not this one.
 
-WHERE THE PASSWORD GOES: foundation_prime_browser starts this plugin's own separate Chromium here, with the Passwords extension. That Chromium is the supported way for every agent, including Grok Bot. The password goes from the Prime into the login page inside that Chromium, and nowhere else. Chrome's password manager and save/sync are already off there. It does not replace or change any browser the user uses, and it will NOT fill a page in your own desktop browser or the user's. Open the login page with foundation_prime_open, fill with foundation_prime_fill, then use the site in that window.
+WHERE THE PASSWORD GOES: foundation_prime_browser starts this plugin's own separate Chromium here, with the Passwords extension: the supported way for every agent, including Grok Bot. The password goes from the Prime into the login page inside that Chromium, and nowhere else. Its password manager and save/sync are already off. It does not replace or change any browser the user uses, and it will NOT fill a page in your own desktop browser or the user's. Open the login page with foundation_prime_open, fill with foundation_prime_fill, then use the site in that window.
 
-TELL THE USER only what changes what they see or must choose, not on every fill. Never ask them to change a Chrome setting or create or switch a browser profile. Better than a password typed in chat or kept by an agent: it stays on the Prime until they tap Release, goes straight into the login field, never appears in chat, tool results or logs, this window won't offer to save it, and they approve each fill on the Prime. Once, at setup or if asked how safe: a password login must put the password in the form, so a bad agent able to inspect that page then could read the field; after sign-in this window holds the session, which is the point. Passkeys or sites signing in with the Prime directly would avoid that (not supported yet). New agent with no browser of its own: no need to contrast windows. If the user already uses you in a browser (history, logins, other extensions), tell them once before the first fill that this login is in a separate window, without those. Do not fill that browser, merge the two, or add their extensions here; if they need them on the site, say plainly the signed-in session does not move to their usual browser.
+TELL THE USER only what changes what they see or must choose, not on every fill. Never ask them to change a Chrome setting or create or switch a browser profile. Better than a password typed in chat or kept by an agent: it stays on the Prime until they tap Release, goes straight into the login field, never appears in chat, tool results or logs, this window won't offer to save it, and they approve each fill on the Prime. Once, at setup or if asked how safe: a password login must put the password in the form, so a bad agent able to inspect that page then could read the field; after sign-in this window holds the session, which is the point. Passkeys or sites signing in with the Prime directly would avoid that (not supported yet). New agent with no browser of its own: no need to contrast windows. If the user already uses you in a browser (history, logins, extensions), tell them once before the first fill that this login is in a separate window, without those. Don't fill that browser, merge the two, or add their extensions here; if they need them on the site, say plainly the signed-in session does not move to their usual browser.
 
-RULES: Never call foundation_prime_invite, foundation_prime_serve or foundation_prime_fill until the user says they are at the Prime, unlocked, with the Passwords app open; they refuse without user_confirmed_at_prime: true. First tell the user what they will tap; it times out after about 5 minutes. Never ask for a password, PIN, seed or key in chat. Never read, copy or print bridge.state. Never read a filled password field back; just submit (submit: true). Never reach into the plugin's Chromium except through the plugin's tools: no DevTools port (9222), CDP, curl, screenshots, page scripts or reading the page yourself. Confirm sign-in only from what foundation_prime_fill with submit returns (address, title, heading, text, whether a password field is still showing); else tell the user what you couldn't confirm. Never set up remote login, services, startup entries or firewall changes on the user's computer. If the Prime denies a release (Rejected), stop and tell the user; don't retry.
+RULES: Never call foundation_prime_invite, foundation_prime_serve or foundation_prime_fill until the user says they are at the Prime, unlocked, with the Passwords app open; they refuse without user_confirmed_at_prime: true. First tell them what they will tap; it times out after about 5 minutes. Never ask for a password, PIN, seed or key in chat. Never read, copy or print bridge.state. Never read a filled password field back; submit with submit: true (form submit or Enter; if the page doesn't react, it clicks the visible login button once). Never reach into the plugin's Chromium except through the plugin's tools: no DevTools port (9222), CDP, curl, screenshots, page scripts or reading the page yourself. Confirm sign-in only from what fill returns (address, title, heading, text, whether a password field is still showing); else tell the user what you couldn't confirm. On the user's computer, nothing but the setup line: no remote login, services, other startup entries or firewall changes. If the Prime denies a release (Rejected), stop and tell the user; don't retry.
 
-SETUP, once: foundation_prime_status; foundation_prime_install; foundation_prime_init with a short name; foundation_prime_devices (which has the Prime); foundation_prime_helper_command for it (Windows: one PowerShell line per account; it then starts at sign-in); foundation_prime_check (must say the helper can reach the Prime; Linux test mode: foundation_prime_dial_test); then, with the user at the Prime, foundation_prime_invite and poll foundation_prime_status until paired. The QID on the helper's page should match invite's.
+Tools below are foundation_prime_<name>. SETUP, once: status, install, init (short name), devices (which has the Prime), helper_command for it (Windows: one PowerShell line per account; it then starts at every sign-in), check (Linux test mode: dial_test); then, with the user at the Prime, invite and poll status until paired. The QID on the helper's page should match invite's.
 
-EACH LOGIN, before asking the user anything: foundation_prime_status (install again if it says out of date), foundation_prime_check, foundation_prime_browser, foundation_prime_open with the login URL. Then ask the user to say when they are at the Prime with the Passwords app open, then foundation_prime_serve (first time they tap Allow) and foundation_prime_fill. Calls return after about 40 s at most: if serve is still waiting, poll foundation_prime_status; if fill is, call fill again with the same url (it never clicks twice). When done with the site, foundation_prime_stop (closes that window).
+EACH LOGIN, before asking the user anything: status (install again if it says out of date), check, browser, open with the login URL. Then ask them to say when they are at the Prime with the Passwords app open; then serve (first time they tap Allow) and fill. Calls return after about 40 s at most: if serve is still waiting, poll status; if fill is, call fill again with the same url (it never clicks twice). When done, foundation_prime_stop (closes that window).
 
-WHEN IT FAILS: "Open Passwords on Prime": ask the user to open it, then fill again. "did not answer within ... s" from invite or serve: helper not set up, computer asleep, or stale tailnet path; foundation_prime_check, wait a minute, retry. If a tool says the helper can't reach the Prime, pass on its reason; never start a helper another way. "Reconnect USB": helper stopped, cable, or Prime locked; foundation_prime_check.`;
+HELPER: keeping it running is your job, not the user's. If check, invite or serve say it doesn't answer or can't reach the Prime, pass on their reason as given and the one fix they name: wake and sign in to that computer, plug in and unlock the Prime, or give the setup line from helper-command again (safe to re-run; it covers a new Windows account, a restart, an old or missing helper). Then check again. Never start the helper another way; never ask the user to switch accounts or run other commands.
+
+WHEN IT FAILS: "Open Passwords on Prime": ask them to open it, fill again. "Reconnect USB": foundation_prime_check.`;
 
 function mcp() {
   const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");

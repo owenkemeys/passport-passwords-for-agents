@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import zlib from "node:zlib";
-import { INSTRUCTIONS, TOOLS, disableBuiltInPasswordSaving, findChromium, gate, helperProblem, pairingStatus, probeHelper, reach, bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
+import { INSTRUCTIONS, TOOLS, unreachable, disableBuiltInPasswordSaving, findChromium, gate, helperProblem, pairingStatus, probeHelper, reach, bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
 
 const ppa = path.resolve("skills/passport-passwords/scripts/ppa.mjs");
 const releases = JSON.parse(fs.readFileSync("releases.json", "utf8"));
@@ -101,8 +101,8 @@ test("the agent asks the helper whether it can reach the Prime, and every answer
     [await ask("ql-usb-relay-status:error: no Passport Prime on USB"), /doesn't see the Passport Prime on USB\. Ask the user to plug the Prime into laptop and unlock it/],
     [await ask("ql-usb-relay-status:error: Passport Prime's USB interface stays busy (Busy)"), /another program holds it.*Ask the user to close it/],
     // the port answers but nothing is behind it: Tailscale's forward with no helper in the account in use
-    [await ask("close"), /no helper answered\. The helper is not running in the account signed in on laptop now.*switching to an account where it was never set up.*run the setup line from helper-command on laptop/],
-    [await ask("silent", 800), /older version.*run the setup line from helper-command on laptop again/],
+    [await ask("close"), /no helper answered\. The helper is not running in the account signed in on laptop now.*switching to an account where it was never set up.*setup line from helper-command for laptop again, to run in the account signed in there now\. It is safe to run again/],
+    [await ask("silent", 800), /older version.*setup line from helper-command for laptop again.*safe to run again/],
     [await ask("ql-usb-relay-dial-test"), /test-mode helper.*without --test/],
     [await probeHelper("127.0.0.1", 1, 2000), /not reachable \(ECONNREFUSED\).*asleep.*setup line/],
   ];
@@ -211,11 +211,11 @@ test("reach keeps trying within its limit, so a stale path that recovers once po
   const server = net.createServer((c) => c.destroy());
   setTimeout(() => server.listen(port, "127.0.0.1"), 2500); // the path comes back after a couple of seconds
   const t = Date.now();
-  await reach("laptop", "127.0.0.1", 8000, port, (h) => poked.push(h));
+  await reach("laptop", "127.0.0.1", 8000, port, (h) => poked.push(h), () => null);
   assert.ok(Date.now() - t >= 2000 && Date.now() - t < 6000, `took ${Date.now() - t} ms`);
   assert.deepEqual(poked, ["127.0.0.1"], "the path was poked once");
   await new Promise((r) => server.close(r));
-  await assert.rejects(reach("laptop", "127.0.0.1", 1500, port, () => {}), /did not answer within 2 s, after [2-9] tries \(ECONNREFUSED\)/);
+  await assert.rejects(reach("laptop", "127.0.0.1", 1500, port, () => {}, () => null), /did not answer within 2 s, after [2-9] tries \(ECONNREFUSED\)/);
 });
 
 test("the bridge's log tells the agent where the link stands", () => {
@@ -348,6 +348,18 @@ test("the MCP instructions carry the rules, the order, and where the password la
   assert.ok(text.length < 4500, `instructions are ${text.length} characters`);
 });
 
+test("SKILL and the MCP instructions give the same helper repair and the same submit behaviour", () => {
+  const skill = fs.readFileSync("skills/passport-passwords/SKILL.md", "utf8").replace(/\s+/g, " ");
+  for (const doc of [INSTRUCTIONS, skill]) {
+    for (const re of [
+      /keeping (it|the helper) running is your job/i, /pass on (their|its) reason as (given|it gives it)/i,
+      /wake .*sign in/, /plug in and unlock the Prime/, /setup line from `?helper-command`? again/, /safe to re-run/,
+      /switch (or sign out of Windows )?accounts/, /([Nn]ever|Don't) start the helper (another|any other|some other) way/,
+      /clicks the (page's )?visible login button once/,
+    ]) assert.match(doc, re, re.source);
+  }
+});
+
 test("the fill profile has Chrome's password manager and leak checks turned off, without clobbering other prefs", () => {
   const profile = path.join(tmp("ppa-profile-"), "chrome-profile");
   fs.mkdirSync(path.join(profile, "Default"), { recursive: true });
@@ -382,11 +394,24 @@ test("a dead tailnet path is reported in seconds, with the reason, before anythi
   const server = net.createServer((c) => c.destroy());
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address();
-  await reach("laptop", "127.0.0.1", 3000, port, () => {}); // answers: no error
+  await reach("laptop", "127.0.0.1", 3000, port, () => {}, () => null); // answers: no error
   await new Promise((r) => server.close(r));
   const t = Date.now();
-  await assert.rejects(reach("laptop", "127.0.0.1", 2500, port, () => {}), /laptop \(127\.0\.0\.1:\d+\) did not answer within 3 s, after \d+ tries \(ECONNREFUSED\)\. Nothing was started and nothing was shown on the Prime\..*helper isn't set up on laptop \(helper-command gives the one line.*asleep or offline.*stale/);
+  await assert.rejects(reach("laptop", "127.0.0.1", 2500, port, () => {}, () => null), /laptop \(127\.0\.0\.1:\d+\) did not answer within 3 s, after \d+ tries \(ECONNREFUSED\)\. Nothing was started and nothing was shown on the Prime\..*not running in the account signed in on laptop, or laptop is asleep or offline.*stale.*setup line from helper-command for laptop again/);
   assert.ok(Date.now() - t < 5000);
+});
+
+test("when the helper doesn't answer, the agent is told the one repair: wake and sign in if offline, else the same setup line again", () => {
+  const offline = unreachable("laptop", "100.64.0.9:19876", 20, 7, "no answer", false);
+  assert.match(offline, /sees laptop as offline: it is asleep or shut down, nobody has signed in to it since it started, or Tailscale isn't running there\. Ask the user to wake laptop, sign in, and check that Tailscale is connected there, then run check laptop again/);
+  const online = unreachable("laptop", "100.64.0.9:19876", 20, 7, "no answer", true);
+  assert.match(online, /sees laptop as online, so the helper is not running in the account signed in there \(never set up in that account, or removed\)/);
+  for (const text of [offline, online, unreachable("laptop", "h:1", 20, 7, "no answer", null)]) {
+    assert.match(text, /^laptop \(\S+\) did not answer within 20 s, after 7 tries \(no answer\)\. Nothing was started and nothing was shown on the Prime\./);
+    assert.match(text, /setup line from helper-command for laptop again, to run in the account signed in there now\. It is safe to run again: it updates the helper and starts it/);
+    // never a sysadmin chore for the user, and never "switch account"
+    assert.doesNotMatch(text, /switch (to )?(another|the other|a different) account|services\.msc|Task Scheduler|Start-Process|Startup folder|regedit|admin/i);
+  }
 });
 
 test("through MCP, the steps that wait for the user are held to a budget well under a host's 60 s", () => {

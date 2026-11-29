@@ -18,7 +18,33 @@ http.createServer((req, res) => {
   res.writeHead(200, { "content-type": "text/html" });
   // /done stands for the page after a sign-in: a heading and a status line, and a text area whose content
   // the summary must never repeat. Anything else is the login page.
-  if (new URL(req.url, "http://x").pathname === "/done") {
+  const u = new URL(req.url, "http://x");
+  if (u.pathname === "/attempt" || u.pathname === "/decoy") { log(`page ${u.pathname.slice(1)} ${u.searchParams.get("p") || ""}`); res.end("ok"); return; }
+  if (u.pathname === "/done" && u.searchParams.get("via")) log(`page signed in via ${u.searchParams.get("via")}`);
+  // Login pages a form submit alone doesn't sign in from (test/fill-flow.sh):
+  // /script-button: a form whose submit does nothing; its Log In button is a script (type="button").
+  // /no-form: no form at all; Sign in is a div with role="button".
+  // Both have decoys after the real button that must never be clicked.
+  // /wrong-password: an ordinary form that answers "Incorrect password" in place: submitted once, never twice.
+  const fields = `<input type="email" name="user" autocomplete="username"><input type="password" name="pw" autocomplete="current-password">`;
+  const decoys = `<button type="button" onclick="fetch('/decoy?p=google')">Sign in with Google</button><a href="#" onclick="fetch('/decoy?p=forgot');return false">Forgot password?</a>`;
+  if (u.pathname === "/script-button") {
+    res.end(`<!doctype html><title>Stand-in script login</title><h1>Sign in</h1><form onsubmit="return false">${fields}
+      <button type="button" onclick="location.href='/done?via=script-button'">Log In</button>${decoys}</form>`);
+    return;
+  }
+  if (u.pathname === "/no-form") {
+    res.end(`<!doctype html><title>Stand-in formless login</title><h1>Sign in</h1><div>${fields}
+      <div role="button" tabindex="0" style="display:inline-block;padding:4px;border:1px solid" onclick="location.href='/done?via=no-form'">Sign in</div>${decoys}</div>`);
+    return;
+  }
+  if (u.pathname === "/wrong-password") {
+    res.end(`<!doctype html><title>Stand-in wrong password</title><h1>Sign in</h1>
+      <form onsubmit="fetch('/attempt?p=wrong-password'); document.getElementById('msg').textContent = 'Incorrect password'; return false">${fields}
+      <button type="submit">Log in</button></form><p id="msg"></p>`);
+    return;
+  }
+  if (u.pathname === "/done") {
     res.end(`<!doctype html><title>Stand-in account</title><h1>Welcome back, Alex</h1><p>You are signed in.</p>
       <textarea>textarea-content-must-not-appear</textarea><script>var hiddenScript = "script-text-must-not-appear";</script>`);
     return;

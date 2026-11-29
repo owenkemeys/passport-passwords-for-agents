@@ -22,6 +22,41 @@ shows well-formed QuantumLink invite codes, and only devices that can reach its 
 that port to the agent's computer (a Tailscale ACL or firewall rule) if other devices share your
 tailnet.
 
+## Product decisions in this release
+
+These are settled for this release. Engineering and design review are welcome on them, but none is
+an open question.
+
+- **Where the password lands.** Fills happen only in a separate Chromium window the plugin starts
+  on the agent's computer, with Chrome's password manager and password save/sync off and only the
+  Passwords extension loaded. It is not the browser the agent or the user already uses, and the
+  plugin never installs its extension into another browser.
+- **After sign-in.** The signed-in session stays in that window, and the agent uses the site there.
+  This release does not move the session into any other browser.
+- **Submitting the login.** With `submit`, the plugin submits the way a user would: the form's own
+  submit, or Enter when there is no form. If the page does not react at all, it clicks the page's
+  visible login button once (never a "sign in with" another account, sign-up or recovery link). A
+  page that reacted, for example "wrong password", is not submitted again. The agent confirms the
+  result from the page summary the plugin returns (address, title, heading, short visible text,
+  whether a password field still shows), never by inspecting the window itself.
+- **The helper is the agent's job.** The user pastes one setup line per Windows account, once.
+  After that, the helper starts at every sign-in from a shortcut in the user's Startup folder. When
+  it is missing or stopped (a restart before sign-in, a new Windows account, an update), the agent
+  diagnoses it with `check`, passes on its reason, and gives the same setup line again, which is
+  safe to re-run. No Windows service, no admin, no other way of starting it.
+- **Platforms.** The agent's computer is Linux only (x86_64, aarch64). The user's computer is
+  Windows x86_64 or Linux; on Linux the helper runs in a terminal while needed and does not start
+  at sign-in. macOS is not supported on either side.
+- **What the user is told about the remaining risk.** Once, at setup or when asked: for an ordinary
+  password login the password has to enter the page's field, so a malicious agent that can inspect
+  that page at fill time could read it. The agent is told never to inspect the window except through
+  the plugin's tools, but that is an instruction, not a lock. Passkeys, or sites that sign in with
+  the Prime directly, would avoid it; this release does not do those.
+- **Pairing page and Release screen.** Both work as shipped and are waiting for a design pass. The
+  pairing page is opened by the helper in a browser on the user's computer. The Release screen
+  belongs to the Passwords app on the Prime; showing there which computer is asking is Passwords app
+  work, outside this repository.
+
 ## What it downloads and runs
 
 - On the agent's computer: `passwords-ql-bridge` for Linux x86_64 or aarch64, from the GitHub release
@@ -40,7 +75,7 @@ tailnet.
 | --- | --- | --- |
 | Agent's computer, Linux x86_64 or aarch64 | yes | bridge install and dial-test on both |
 | Your computer, Windows x86_64 | yes | setup line, sign-in start and account switching under pwsh on Linux; real laptop |
-| Your computer, Linux x86_64 or aarch64 | yes | `test/linux-helper-flow.sh` on both, test mode, no USB |
+| Your computer, Linux x86_64 or aarch64 | yes (helper runs in a terminal; no start at sign-in) | `test/linux-helper-flow.sh` on both, test mode, no USB |
 | Your computer, macOS | **no** | no macOS build of `ql-usb-relay`; `helper-command` refuses it |
 | Agent's computer, macOS or Windows | **no** | no bridge build |
 
@@ -66,7 +101,9 @@ on Linux, from a path with spaces and an apostrophe, against the released setup 
 `test/helper-sessions.sh` plays two Windows accounts handing the helper's port between them and
 checks what `check` tells the user in each case; `test/linux-helper-flow.sh`
 runs the Linux paste-in commands and a dial-test through the test-mode helper; `test/fill-flow.sh`
-runs `browser`, `open` and `fill` in Chromium against a stand-in bridge and login page (no Prime). `node tools/release-manifest.mjs <folder>` rewrites `releases.json`
+runs `browser`, `open` and `fill` in Chromium against a stand-in bridge and stand-in login pages
+(no Prime), including pages where only a script login button signs in and a page that answers
+"Incorrect password". `node tools/release-manifest.mjs <folder>` rewrites `releases.json`
 from a folder of release files. `extension/` is a copy of the Passwords extension from
 BitcoinQnA/passport-passwords at the commit in `extension/SOURCE_COMMIT`, with one change: the fill
 button says "Open Passwords on Prime" (not "Reconnect USB") when the Passwords app isn't open.

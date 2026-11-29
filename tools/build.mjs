@@ -17,7 +17,7 @@ const out = {
   // Agent Plugins 1.0.0 (Codex, and Cursor/Grok Bot): root plugin.json + mcp.json
   "plugin.json": { $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", ...meta,
     extensions: { "com.openai": { onboardingSkill: "./skills/passport-passwords/SKILL.md", interface: {
-      displayName: c.displayName, shortDescription: "Fill Passport Prime logins in your agent's browser",
+      displayName: c.displayName, shortDescription: "Fill Passport Prime logins in a window your agent opens",
       longDescription: c.description, developerName: c.author.name, category: "Productivity",
       capabilities: ["Interactive"], websiteURL: c.repository } } } },
   "mcp.json": { $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",

@@ -49,7 +49,7 @@ echo "ok: switching account passes the port to that account's helper within seco
 kill "$b"; wait "$b" 2>/dev/null || true
 sleep 3; [ -z "$(holder)" ] || fail "a switched-away helper holds the port"
 out=$(check)
-echo "$out" | grep -q "did not answer.*the helper isn.t set up on laptop (helper-command gives the one line" || fail "check with no helper: $out"
+echo "$out" | grep -q "did not answer.*not running in the account signed in on laptop.*setup line from helper-command for laptop again" || fail "check with no helper: $out"
 echo "ok: a helper whose account is not in use never holds the port; check says nothing answered and points at the setup line"
 
 # Tailscale's forward stays up with nothing behind it (an account where the helper was never set up)
@@ -59,7 +59,7 @@ while True: c, _ = s.accept(); c.close()' & f=$!
 wait_for '[ -n "$(holder)" ]' || fail "stand-in forward did not start"
 out=$(check)
 kill "$f"; wait "$f" 2>/dev/null || true
-echo "$out" | grep -q "not running in the account signed in on laptop now.*run the setup line from helper-command on laptop" || fail "check through a forward with no helper: $out"
+echo "$out" | grep -q "not running in the account signed in on laptop now.*setup line from helper-command for laptop again" || fail "check through a forward with no helper: $out"
 echo "ok: a forward with no helper behind it is named: set the helper up in the account signed in now"
 
 # A's account comes back

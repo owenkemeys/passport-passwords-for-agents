@@ -10,7 +10,7 @@
     {
       "name": "passport-passwords-for-agents",
       "source": "./",
-      "description": "Fill logins from your Passport Prime into your agent's browser. The Prime stays plugged into your own computer; you tap Release on it for every fill."
+      "description": "Fill logins from your Passport Prime into a browser window this plugin starts for your agent. The Prime stays plugged into your own computer; you tap Release on it for every fill."
     }
   ]
 }
