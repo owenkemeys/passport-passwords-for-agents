@@ -6,5 +6,5 @@
   "repository": "https://github.com/owenkemeys/passport-passwords-for-agents",
   "license": "GPL-3.0-or-later",
   "keywords": ["passport-prime", "passwords", "autofill", "browser", "tailscale"],
-  "release": { "repo": "owenkemeys/passport-passwords", "tag": "agents-helper-v0.5.0" }
+  "release": { "repo": "owenkemeys/passport-passwords", "tag": "agents-helper-v0.5.1" }
 }

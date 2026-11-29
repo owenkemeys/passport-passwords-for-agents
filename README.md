@@ -49,8 +49,8 @@ an open question.
   Prime is planned; the earlier Prime Bridge Bluetooth code is parked in the helper repository's
   `tray/parked-bluetooth/` and not built.
 - **Platforms.** The agent's computer is Linux only (x86_64, aarch64). The user's computer is
-  Windows x86_64 or Linux; on Linux the helper runs in a terminal while needed and does not start
-  at sign-in. macOS is not supported on either side.
+  Windows x86_64 or Linux. On both, the helper is the Passport Prime Helper tray app; on a Linux
+  computer without a desktop tray it runs in a terminal instead. macOS is not supported on either side.
 - **What the user is told about the remaining risk.** Once, at setup or when asked: for an ordinary
   password login the password has to enter the page's field, so a malicious agent that can inspect
   that page at fill time could read it. The agent is told never to inspect the window except through
@@ -79,8 +79,8 @@ an open question.
 | Where | Supported | Checked |
 | --- | --- | --- |
 | Agent's computer, Linux x86_64 or aarch64 | yes | bridge install and dial-test on both |
-| Your computer, Windows x86_64 | yes | setup line, sign-in start and account switching under pwsh on Linux; real laptop |
-| Your computer, Linux x86_64 or aarch64 | yes (helper runs in a terminal; no start at sign-in) | `test/linux-helper-flow.sh` on both, test mode, no USB |
+| Your computer, Windows x86_64 | yes | setup line under pwsh on Linux; real laptop: setup line, tray app, Start with Windows, a fill |
+| Your computer, Linux x86_64 or aarch64 | yes (tray app; in a terminal where there is no desktop tray) | tray app started under a virtual display in CI on both; `test/linux-helper-flow.sh`, test mode, no USB; not yet on a real Linux desktop |
 | Your computer, macOS | **no** | no macOS build of `ql-usb-relay`; `helper-command` refuses it |
 | Agent's computer, macOS or Windows | **no** | no bridge build |
 

@@ -118,9 +118,11 @@ line there is no such cut-off (`serve` 90 s, `fill` 160 s).
      the account in use holds the port; the others wait. Running the line again is safe at any time:
      it replaces the app (never a second copy) and starts it. Adding `-Uninstall` to the end removes
      it. It also removes the hidden sign-in helper that versions before 0.5 installed.
-   - Linux: `helper-command linux-<x86_64|aarch64> --test`, pasted into a terminal. It installs the
-     helper and starts it in test mode (no USB, no Prime prompt). On Linux the helper runs while that
-     terminal is open; it does not start by itself at sign-in.
+   - Linux: `helper-command linux-<x86_64|aarch64>`, pasted into a terminal. No sudo. It installs
+     Passport Prime Helper and starts it; the app adds itself to the applications menu, and its tray
+     menu has "Start when I log in" (off unless ticked). On a desktop without a tray, or with no
+     desktop, the helper runs in that terminal instead, while the terminal stays open. With `--test`
+     it starts the helper in test mode (no USB, no Prime prompt) in the terminal.
    That paste is the user's only setup step. After it, tell them once, in a sentence: Passport Prime
    Helper is now in their tray; it must be running when you sign them in; they can tick "Start with
    Windows" in its right-click menu if they'd rather not start it themselves.

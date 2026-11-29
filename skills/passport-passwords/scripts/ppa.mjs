@@ -230,14 +230,19 @@ export function helperCommand(target, test) {
   }
   const m = /^linux-(x86_64|aarch64)$/.exec(target);
   if (!m) throw new Error("target must be windows, linux-x86_64 or linux-aarch64 (no macOS build yet)");
-  const bin = `ql-usb-relay-${target}`;
-  const names = [bin, "install-helper.sh", "run-helper.sh", "70-passport-prime.rules"];
+  const bin = `ql-usb-relay-${target}`, tray = `passport-prime-helper-${target}`;
+  const names = [bin, tray, "install-helper.sh", "run-helper.sh", "70-passport-prime.rules"];
+  const dir = "~/.local/share/foundation-prime-helper";
   return [
     "# Run in a terminal on the computer the Prime is plugged into. No sudo needed.",
     `set -e; d=$(mktemp -d); base='${base}'`,
     ...names.map((n) => `curl -fsSL -o "$d/${n}" "$base/${n}" && echo '${h(n)}  '"$d/${n}" | sha256sum -c -`),
-    `bash "$d/install-helper.sh" --bin "$d/${bin}" --sha256 ${h(bin)}`,
-    `~/.local/share/foundation-prime-helper/run-helper.sh${test ? " --test" : ""}`,
+    `bash "$d/install-helper.sh" --bin "$d/${bin}" --sha256 ${h(bin)} --tray-bin "$d/${tray}" --tray-sha256 ${h(tray)}`,
+    // Test mode runs in this terminal. Otherwise the tray app starts (it adds itself to the applications
+    // menu); without a desktop that can show it, the helper runs in this terminal instead.
+    test
+      ? `${dir}/run-helper.sh --test`
+      : `(setsid ${dir}/passport-prime-helper >/dev/null 2>&1 &); sleep 3; if pgrep -f "${dir.replace("~", "$HOME")}/ql-usb-relay --listen" >/dev/null; then echo "Passport Prime Helper is running: its icon is in your tray, and it is in your applications menu."; else echo "The tray app could not start here (no desktop tray?): running the helper in this terminal instead."; ${dir}/run-helper.sh; fi`,
   ].join("\n");
 }
 
