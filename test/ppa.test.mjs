@@ -328,6 +328,22 @@ test("the MCP instructions carry the rules, the order, and where the password la
   // and SKILL.md says the same about the browser
   const skill = fs.readFileSync("skills/passport-passwords/SKILL.md", "utf8");
   for (const re of [/## Which browser the password lands in/, /supported path\s+for every agent, including Grok Bot/, /nowhere else/, /will \*\*not\*\* be filled/, /does not replace or change any browser/, /Never reach into the plugin's Chromium except through the plugin's tools/, /title, main heading/]) assert.match(skill, re);
+  // both say what to tell the user, and when: for a new agent and for one the user already uses in a browser
+  assert.match(text, /TELL THE USER only what changes what they see or must choose, not on every fill/);
+  assert.match(skill, /## What to tell the user/);
+  assert.match(skill, /only when it changes what they will see or a choice they\s+have to make, not on every fill/);
+  for (const doc of [text, skill.replace(/\s+/g, " ")]) {
+    for (const re of [
+      /Never ask them to change a Chrome setting or (to )?create or switch\s+a browser profile/,
+      /typ(ed|ing) (a|the) password (typed )?into chat|password typed in chat/, /stays? on the Prime until they tap (\*\*)?Release/,
+      /never appears in (this )?chat,? (in )?tool results or (in )?logs/, /approve (each|every) fill on the Prime/,
+      /once, (at|when first) (setting up|setup)|Once, at setup/i, /bad\s+agent (able to|that can) inspect that page/, /could (still )?read the field/,
+      /holds the (signed-in )?session, which is the point/, /passkey/i, /(not supported|doesn't do those) yet/,
+      /no need to contrast windows/, /already uses you in a browser/, /once,? before the first fill/, /separate window/,
+      /merge the two/, /add their extensions/, /(does(n't| not) move the\s+signed-in\s+session\s+into|signed-in session does not move to) their usual browser/, /use the site in that( same)? window/,
+    ]) assert.match(doc, re, re.source);
+    assert.doesNotMatch(doc, /user-data-dir|Preferences|chrome:\/\//, "no browser-profile jargon");
+  }
   for (const n of ["foundation_prime_fill", "foundation_prime_open", "foundation_prime_browser"]) assert.match(TOOLS.find((t) => t[0] === n)[1], /DevTools/, n);
   assert.ok(text.length < 4500, `instructions are ${text.length} characters`);
 });

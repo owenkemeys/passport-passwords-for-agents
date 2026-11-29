@@ -1,7 +1,7 @@
 # Passport Passwords for Agents
 
-Lets an AI agent fill logins from your Passport Prime into its browser. The Prime stays plugged
-into your own computer. You tap Release on the Prime for every fill.
+Lets an AI agent fill logins from your Passport Prime into a separate browser window the plugin
+starts for it. The Prime stays plugged into your own computer. You tap Release on the Prime for every fill.
 
 Works as a plugin for Grok Bot (Cursor plugin format), Claude Code and Codex. The skill
 `skills/passport-passwords` holds the steps and rules; `scripts/ppa.mjs` does the work and also

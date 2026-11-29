@@ -30,13 +30,41 @@ site afterwards.
 
 It does not replace or change any browser the user or the agent already uses. A page open in your
 own desktop browser, or in the user's browser, will **not** be filled: that browser does not have
-the extension, and this plugin doesn't install it there. If you must use a browser of your own, you
-have to load `<plugin>/extension` into it unpacked and set it up for the bridge yourself, which is
+the extension, and this plugin doesn't put it there; loading it into another browser yourself is
 not a supported path. So open the login page with `open` and fill it with `fill`, then carry on
-from that page. `fill --submit` submits it and returns the page it ends on (address without its query,
-title, main heading, a few hundred characters of visible text, and whether a password field is
-still showing), never any field value. That is how you confirm the sign-in. `open` returns the title
-and heading of the page it opened. Don't confirm by looking at the browser yourself (see Rules).
+from that page in the same window. `fill --submit` submits it and returns the page it ends on
+(address without its query, title, main heading, a few hundred characters of visible text, and
+whether a password field is still showing), never any field value. That is how you confirm the
+sign-in. `open` returns the title and heading of the page it opened. Don't confirm by looking at the browser yourself (see Rules).
+
+## What to tell the user
+
+Know all this yourself. Tell the user only when it changes what they will see or a choice they
+have to make, not on every fill. Never ask them to change a Chrome setting or to create or switch
+a browser profile: the plugin already starts its window with password saving off.
+
+Why this is better than typing a password into chat or letting an agent keep a copy: the password
+stays on the Prime until they tap **Release**, then goes straight into the login field. It never
+appears in this chat, in tool results or in logs. This window won't offer to save it on the
+computer. They approve every fill on the Prime.
+
+The remaining limit. Say it once, when first setting up or if they ask how safe it is: for an
+ordinary password login, the password has to enter the form so the site can sign them in. A bad
+agent that can inspect that page at that moment could still read the field. After sign-in, this
+window holds the signed-in session, which is the point of the fill. A passkey, or a site that signs
+in with the Prime directly, would avoid that exposure; this package doesn't do those yet.
+
+The login happens in a window this plugin starts. After sign-in, use the site in that same window.
+It is a normal browser, and it doesn't change or replace any browser they already use.
+
+- **New agent, no browser of its own yet:** no need to contrast windows. Use this one for the login
+  and for the site afterwards.
+- **The user already uses you in a browser** (history, sites already logged in, other extensions):
+  tell them once, before the first fill, that this login happens in a separate window this plugin
+  starts, so those tabs, history, logins and extensions aren't in it. Don't try to fill a page in
+  that browser, merge the two, or add their extensions to this window. If they need those
+  extensions on the site after login, say plainly that this package doesn't move the signed-in
+  session into their usual browser.
 
 ## Calls that wait for the user
 
@@ -124,9 +152,10 @@ Do every step that needs no Prime first, so the user waits only for the Prime it
    `fill: filled` and the length of the username and password fields, never their values, plus
    timings. Add `--submit` to submit the login form after a fill.
    (`fill <login URL> <device> --confirmed-at-prime` also starts the bridge if it isn't running.)
-4. The bridge keeps running for more fills. When done: `stop` (bridge and browser). The helper on
-   Windows stays (it holds nothing open to the Prime between fills); on Linux the user stops it
-   with Ctrl+C in its terminal, and it removes the Tailscale forward as it stops.
+4. The bridge keeps running for more fills. When done with the site: `stop` (bridge and browser;
+   it closes that window). The helper on Windows stays (it holds nothing open to the Prime between
+   fills); on Linux the user stops it with Ctrl+C in its terminal, and it removes the Tailscale
+   forward as it stops.
 
 `status` shows whether the bridge is serving and where its link to the Prime stands.
 
