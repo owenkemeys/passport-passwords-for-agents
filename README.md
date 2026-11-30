@@ -23,7 +23,8 @@ You need:
   (branch `feat/qlv2-browser-bridge`) with the Foundation SDK for KeyOS 1.5 and your own signing
   identity, then install it with Developer Mode on (that repository's README and `SDK-SETUP.md`).
 - Tailscale on the computer the Prime plugs into (Windows or Linux) and on the agent's computer
-  (Linux), both on the same tailnet.
+  (Linux), both on the same tailnet. Not needed when the Prime plugs into the agent's own computer
+  (Linux): see [Prime and agent on one computer](#prime-and-agent-on-one-computer).
 - An agent: Claude Code, Codex or Grok Bot.
 
 Then:
@@ -52,6 +53,20 @@ you scan it with the Prime from that screen, whatever app you talk to the agent 
 shows well-formed QuantumLink invite codes, and only devices that can reach its port can ask. Limit
 that port to the agent's computer (a Tailscale ACL or firewall rule) if other devices share your
 tailnet.
+
+### Prime and agent on one computer
+
+When the Prime is plugged into the computer the agent runs on (Linux), there is no helper and no
+Tailscale. The agent uses `local` as the device (`check local`, `invite local`, `serve local`), and
+the bridge starts the USB relay on that computer itself:
+
+```
+Passport Prime --USB-- ql-usb-relay <--stdio--> passwords-ql-bridge <-- Chromium + Passwords extension
+                       (all on the agent's computer)
+```
+
+`install` puts the relay and its udev rule there. Linux needs that rule once so the user may open the
+Prime; `check local` gives the one `sudo` line when it is missing.
 
 ## Product decisions in this release
 
@@ -110,6 +125,7 @@ an open question.
 | Where | Supported | Checked |
 | --- | --- | --- |
 | Agent's computer, Linux x86_64 or aarch64 | yes | bridge install and dial-test on both |
+| Prime on the agent's computer (`local`), Linux x86_64 or aarch64 | yes | see below |
 | Your computer, Windows x86_64 | yes | setup line under pwsh on Linux; real laptop: setup line, tray app, Start with Windows, a fill |
 | Your computer, Linux x86_64 or aarch64 | yes (tray app; in a terminal where there is no desktop tray) | tray app started under a virtual display in CI on both; `test/linux-helper-flow.sh`, test mode, no USB; not yet on a real Linux desktop |
 | Your computer, macOS | **no** | no macOS build of `ql-usb-relay`; `helper-command` refuses it |

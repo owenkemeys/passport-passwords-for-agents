@@ -10,6 +10,11 @@ else, usually a server on the same Tailscale network (tailnet). On the user's co
 app, **Passport Prime Helper**, runs a keyless helper that passes encrypted records between the
 Prime's USB port and your computer. It has to be running for you to reach the Prime. Your
 computer runs the bridge (it holds the pairing key) and the browser with the Passwords extension.
+
+**When the Prime is plugged into your own computer** (the one you run on, Linux only), there is no
+helper and no Tailscale: use `local` as the device everywhere (`check local`, `invite local`,
+`serve local`, `fill <url> local`). The bridge then reaches the Prime over this computer's USB
+itself. Everything else below is the same.
 The user taps **Release** on the Prime for every fill. Passwords go from the Prime straight into
 the page field, never through this chat. Don't read a filled password field back out of the page
 (for example over the browser's debugging port); `fill` reports only its length. Just submit the form.
@@ -105,10 +110,14 @@ line there is no such cut-off (`serve` 90 s, `fill` 160 s).
 
 ## Setup (once)
 
-1. `status`. Needs Tailscale running here. If it isn't, ask the user to put this computer on their tailnet.
-2. `install`. Downloads the bridge from the pinned release and checks its SHA-256.
+1. `status`. Needs Tailscale running here, unless the Prime is plugged into this computer (`local`).
+   If it isn't and the Prime is elsewhere, ask the user to put this computer on their tailnet.
+2. `install`. Downloads the bridge, and the USB relay for `local`, from the pinned release and checks
+   their SHA-256.
 3. `init --name "<short name>"`. Creates this computer's identity. The Prime will show this name.
-4. `devices`. Ask the user which one has the Prime plugged in, if it isn't obvious.
+4. `devices`. Ask the user which one has the Prime plugged in, if it isn't obvious. `local` means
+   this computer: then skip step 5 (no helper) and run `check local`. On Linux the Prime needs a udev
+   rule once; `check local` gives the user the one `sudo` line if it does.
 5. The helper, on the computer with the Prime:
    - Windows: `helper-command windows`. One line for the user to paste into PowerShell, once per
      Windows account that will use the Prime (or run it there yourself if you have a tool for that
