@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import zlib from "node:zlib";
-import { INSTRUCTIONS, TOOLS, unreachable, disableBuiltInPasswordSaving, findChromium, gate, helperProblem, pairingStatus, probeHelper, reach, bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
+import { INSTRUCTIONS, TOOLS, unreachable, clearCachedWorkers, disableBuiltInPasswordSaving, findChromium, gate, helperProblem, pairingStatus, probeHelper, reach, bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
 
 const ppa = path.resolve("skills/passport-passwords/scripts/ppa.mjs");
 const releases = JSON.parse(fs.readFileSync("releases.json", "utf8"));
@@ -358,6 +358,18 @@ test("SKILL and the MCP instructions give the same helper repair and the same su
       /clicks the (page's )?visible login button once/,
     ]) assert.match(doc, re, re.source);
   }
+});
+
+test("a browser start clears the cached extension code, so a plugin update takes effect", () => {
+  const profile = path.join(tmp("ppa-profile-"), "chrome-profile");
+  const cache = path.join(profile, "Default", "Service Worker", "ScriptCache");
+  fs.mkdirSync(cache, { recursive: true });
+  fs.writeFileSync(path.join(cache, "old-background.js"), "old");
+  fs.writeFileSync(path.join(profile, "Default", "Preferences"), "{}");
+  clearCachedWorkers(profile);
+  assert.equal(fs.existsSync(path.join(profile, "Default", "Service Worker")), false);
+  assert.equal(fs.existsSync(path.join(profile, "Default", "Preferences")), true);
+  clearCachedWorkers(path.join(tmp("ppa-profile-"), "none")); // nothing there yet is fine
 });
 
 test("the fill profile has Chrome's password manager and leak checks turned off, without clobbering other prefs", () => {

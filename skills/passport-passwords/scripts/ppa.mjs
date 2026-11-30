@@ -676,6 +676,13 @@ export function extensionSettings(bridgeWs = BRIDGE_WS) {
   return { developerMode: true, transportKind: "ws", wsServerUrl: `ws://${bridgeWs}` };
 }
 
+// Chromium keeps an extension's background code in the profile's service worker cache and can run that
+// cached copy even after the extension's files change (a plugin update). Clear it before each start so
+// the browser runs the extension this plugin ships.
+export function clearCachedWorkers(profile) {
+  fs.rmSync(path.join(profile, "Default", "Service Worker"), { recursive: true, force: true });
+}
+
 // Turn off Chrome's built-in password manager in this profile, so a fill is not offered for local save.
 export function disableBuiltInPasswordSaving(profile) {
   const file = path.join(profile, "Default", "Preferences");
@@ -723,6 +730,7 @@ async function browser() {
   if (!version) {
     fs.rmSync(f.ext, { recursive: true, force: true });
     fs.cpSync(path.join(ROOT, "extension"), f.ext, { recursive: true });
+    clearCachedWorkers(f.profile);
     const bin = findChromium();
     if (!bin) throw new Error("no Chromium found. Branded Google Chrome ignores --load-extension, so it can't be used. Install Chromium or Chrome for Testing (for example `npx playwright install chromium`), or set PPA_BROWSER to its path");
     disableBuiltInPasswordSaving(f.profile);
