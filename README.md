@@ -7,6 +7,37 @@ Works as a plugin for Grok Bot (Cursor plugin format), Claude Code and Codex. Th
 `skills/passport-passwords` holds the steps and rules; `scripts/ppa.mjs` does the work and also
 serves the prompt-free steps as MCP tools.
 
+## Try it
+
+![How it works: you ask your agent, your Prime asks you, you tap Release, the agent is signed in](docs/demo.gif)
+
+The Release screen in this walkthrough is a mockup; the other screens are from a real Prime and a real
+agent browser.
+
+You need:
+
+- A Passport Prime development unit on a KeyOS 1.5 development build with USB Quantum Link and
+  multi-peer pairing. These aren't in a public KeyOS release yet.
+- The Passwords app on that Prime. Build it from
+  [owenkemeys/passport-passwords](https://github.com/owenkemeys/passport-passwords/tree/feat/qlv2-browser-bridge)
+  (branch `feat/qlv2-browser-bridge`) with the Foundation SDK for KeyOS 1.5 and your own signing
+  identity, then install it with Developer Mode on (that repository's README and `SDK-SETUP.md`).
+- Tailscale on the computer the Prime plugs into (Windows or Linux) and on the agent's computer
+  (Linux), both on the same tailnet.
+- An agent: Claude Code, Codex or Grok Bot.
+
+Then:
+
+1. `git clone https://github.com/owenkemeys/passport-passwords-for-agents` and install the plugin in
+   your agent ([Install for testing](#install-for-testing)).
+2. Ask your agent to set up Passport Prime autofill. It installs what it needs on its own computer and
+   gives you one line to paste on the computer the Prime is plugged into. That line installs
+   **Passport Prime Helper**, a small tray app.
+3. When you're at the Prime, the agent shows a pairing code. On the Prime: Settings > Quantum Link >
+   Connect new peer > Scan a code.
+4. Ask it to sign you in to a site whose login is saved in Passwords on the Prime, and tap Release
+   when the Prime asks.
+
 ## How it fits together
 
 ```
