@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import zlib from "node:zlib";
-import { INSTRUCTIONS, TOOLS, unreachable, clearCachedWorkers, LOCAL, isLocal, localProblem, disableBuiltInPasswordSaving, findChromium, gate, helperProblem, pairingStatus, probeHelper, reach, bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
+import { INSTRUCTIONS, TOOLS, RELEASE_WAIT_MS, unreachable, clearCachedWorkers, LOCAL, isLocal, localProblem, disableBuiltInPasswordSaving, findChromium, gate, helperProblem, pairingStatus, probeHelper, reach, bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
 
 const ppa = path.resolve("skills/passport-passwords/scripts/ppa.mjs");
 const releases = JSON.parse(fs.readFileSync("releases.json", "utf8"));
@@ -272,7 +272,7 @@ test("MCP serves every step, and the ones that prompt the Prime require the conf
     assert.match(t.description, /^PROMPTS THE PRIME/, n);
     assert.match(t.description, /user_confirmed_at_prime/, n);
   }
-  assert.match(tools.foundation_prime_fill.description, /about a minute.*Timed out.*call fill again at once/);
+  assert.match(tools.foundation_prime_fill.description, /about 5 minutes.*Timed out.*call fill again at once/);
   assert.deepEqual(tools.foundation_prime_fill.inputSchema.required.sort(), ["url", "user_confirmed_at_prime"]);
   assert.equal(tools.foundation_prime_fill.inputSchema.properties.submit.type, "boolean");
   for (const n of ["status", "install", "init", "devices", "helper_command", "check", "browser", "open", "dial_test", "stop"]) {
@@ -294,7 +294,7 @@ test("the prompting tools refuse without the confirmation, and a truthy non-bool
   const out = mcpCall(refused, { PPA_DATA: data });
   for (const id of Object.keys(out).filter((i) => i > 1)) {
     assert.equal(out[id].result.isError, true, id);
-    assert.match(out[id].result.content[0].text, /^refused: .*times out \(a Release prompt after about a minute\).*user_confirmed_at_prime set to true/, id);
+    assert.match(out[id].result.content[0].text, /^refused: .*times out \(a Release prompt after about 5 minutes\).*user_confirmed_at_prime set to true/, id);
   }
   assert.equal(Object.keys(out).length, 13);
   assert.ok(!fs.existsSync(path.join(data, "invite.log")) && !fs.existsSync(path.join(data, "serve.log")), "nothing was started");
@@ -320,7 +320,7 @@ test("the MCP instructions carry the rules, the order, and where the password la
     /own separate Chromium/, /supported way for every agent, including Grok Bot/,
     /goes from the Prime into the login page inside that Chromium, and nowhere else/, /password manager and save\/sync are already off/,
     /does not replace or change any browser/, /will NOT fill a page in your own desktop browser/,
-    /user_confirmed_at_prime: true/, /Passwords app open/, /lapses after about a minute/, /Timed out": fill again at once/, /Never read a filled password field back/, /Never reach into the plugin's Chromium except through the plugin's tools/, /no DevTools port \(9222\), CDP/, /whether a password field is still showing/,
+    /user_confirmed_at_prime: true/, /Passwords app open/, /lapses after about 5 minutes/, /Timed out": fill again at once/, /Never read a filled password field back/, /Never reach into the plugin's Chromium except through the plugin's tools/, /no DevTools port \(9222\), CDP/, /whether a password field is still showing/,
     /Never ask for a password, PIN, seed or key in chat/, /about 40 s at most/, /call fill again with the same url/, /never clicks twice/, /bridge\.state/, /Rejected/, /Open Passwords on Prime/,
   ]) assert.match(text, re);
   // every tool the instructions name exists
@@ -462,6 +462,16 @@ test("through MCP, the steps that wait for the user are held to a budget well un
   assert.equal(g.confirmedAtPrime, true);
   assert.ok(g.budgetMs > 0 && g.budgetMs <= 45000, `budget ${g.budgetMs}`);
   assert.equal(gate({ user_confirmed_at_prime: true }, { submit: true }).submit, true);
+});
+
+test("a fill waits out the Prime's 5-minute Release prompt, and a later call can still pick it up", () => {
+  assert.ok(RELEASE_WAIT_MS > 5 * 60 * 1000 && RELEASE_WAIT_MS < 6 * 60 * 1000, `wait ${RELEASE_WAIT_MS}`);
+  const src = fs.readFileSync(new URL("../skills/passport-passwords/scripts/ppa.mjs", import.meta.url), "utf8");
+  const pickUp = Number(src.match(/Date\.now\(\) - m\.clickedAt < (\d+)/)[1]);
+  assert.ok(pickUp > RELEASE_WAIT_MS, `a pending fill is picked up for ${pickUp} ms`);
+  // The extension waits on the bridge longer than the Prime waits on the user
+  const bg = fs.readFileSync(new URL("../extension/background.js", import.meta.url), "utf8");
+  assert.match(bg, /\}, 6 \* 60 \* 1000\);/);
 });
 
 test("a tool still busy at the reply limit answers with where to look, and carries on", async () => {
