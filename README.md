@@ -157,5 +157,5 @@ runs `browser`, `open` and `fill` in Chromium against a stand-in bridge and stan
 (no Prime), including pages where only a script login button signs in and a page that answers
 "Incorrect password". `node tools/release-manifest.mjs <folder>` rewrites `releases.json`
 from a folder of release files. `extension/` is a copy of the Passwords extension from
-BitcoinQnA/passport-passwords at the commit in `extension/SOURCE_COMMIT`, with one change: the fill
+owenkemeys/passport-passwords (the fork behind BitcoinQnA/passport-passwords PR #3) at the commit in `extension/SOURCE_COMMIT`, with one change: the fill
 button says "Open Passwords on Prime" (not "Reconnect USB") when the Passwords app isn't open.

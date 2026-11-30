@@ -87,14 +87,14 @@ it is still waiting, call `fill` again with the same url: it picks up the reques
 the page and does **not** click again, so the user is not asked twice. Don't start over, and don't
 tell the user it failed. `invite` and `serve` first check that the helper answers (about 12 s at most)
 and say why when it doesn't: nothing was started and nothing was shown on the Prime. On the command
-line there is no such cut-off (`serve` 90 s, `fill` 160 s).
+line there is no such cut-off (`serve` 90 s; `fill` waits out the whole Release prompt, about 5.5 minutes).
 
 ## Rules
 
 - Never trigger anything that makes the Prime show a prompt (`invite`, `serve`, a fill) until the
   user says they are at the Prime. Tell them what they will tap and that it times out (the Allow
-  or Release prompt lapses: a Release prompt after about a minute, as the Passwords app on the Prime
-  waits 60 s).
+  or Release prompt lapses: a Release prompt after about 5 minutes, as the Passwords app on the
+  Prime waits 5 minutes).
   Those commands refuse to run without `--confirmed-at-prime` (MCP: `user_confirmed_at_prime: true`).
 - Never ask for a password, PIN, seed or key in chat. Never read, copy or print `bridge.state`.
 - Never reach into the plugin's Chromium except through the plugin's tools. That means no DevTools port
@@ -217,7 +217,7 @@ and Quit. Quitting it stops the helper. The code is open source, in the
 - `dial-test` fails but `check` works: the Linux helper was started without test mode, or another program has the port.
 - `fill: not filled (Open Passwords on Prime)`: the Passwords app isn't open on the Prime. Ask the
   user to open it and run `fill` again; the bridge stays connected, nothing to restart.
-- `fill: not filled (Timed out)`: the Release prompt lapsed (after about a minute) before the user
+- `fill: not filled (Timed out)`: the Release prompt lapsed (after about 5 minutes) before the user
   tapped. Tell them, and run `fill` again at once while they are still at the Prime: a new prompt
   appears. Don't stop to ask them what the Prime shows first.
 - `fill: not filled (Rejected)`: the user tapped Deny. Stop and tell them; don't retry around it.

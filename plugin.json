@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "passport-passwords-for-agents",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Fill logins from your Passport Prime into a browser window this plugin starts for your agent. The Prime stays plugged into your own computer; you tap Release on it for every fill.",
   "author": {
     "name": "Owen Kemeys",
