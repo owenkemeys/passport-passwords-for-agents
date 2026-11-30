@@ -125,7 +125,7 @@ an open question.
 | Where | Supported | Checked |
 | --- | --- | --- |
 | Agent's computer, Linux x86_64 or aarch64 | yes | bridge install and dial-test on both |
-| Prime on the agent's computer (`local`), Linux x86_64 or aarch64 | yes | see below |
+| Prime on the agent's computer (`local`), Linux x86_64 or aarch64 | yes | Linux aarch64 with a real Prime: install, `check local`, serve, fill and sign-in, Released to entry; x86_64 not yet |
 | Your computer, Windows x86_64 | yes | setup line under pwsh on Linux; real laptop: setup line, tray app, Start with Windows, a fill |
 | Your computer, Linux x86_64 or aarch64 | yes (tray app; in a terminal where there is no desktop tray) | tray app started under a virtual display in CI on both; `test/linux-helper-flow.sh`, test mode, no USB; not yet on a real Linux desktop |
 | Your computer, macOS | **no** | no macOS build of `ql-usb-relay`; `helper-command` refuses it |
