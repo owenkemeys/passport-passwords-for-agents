@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import zlib from "node:zlib";
-import { INSTRUCTIONS, TOOLS, unreachable, clearCachedWorkers, disableBuiltInPasswordSaving, findChromium, gate, helperProblem, pairingStatus, probeHelper, reach, bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
+import { INSTRUCTIONS, TOOLS, unreachable, clearCachedWorkers, LOCAL, isLocal, localProblem, disableBuiltInPasswordSaving, findChromium, gate, helperProblem, pairingStatus, probeHelper, reach, bridgeEvents, bridgeLogState, dataDir, extensionSettings, helperCommand, platformAsset, qrText, slug, slugify, unpackedExtensionId, verify } from "../skills/passport-passwords/scripts/ppa.mjs";
 
 const ppa = path.resolve("skills/passport-passwords/scripts/ppa.mjs");
 const releases = JSON.parse(fs.readFileSync("releases.json", "utf8"));
@@ -358,6 +358,36 @@ test("SKILL and the MCP instructions give the same helper repair and the same su
       /clicks the (page's )?visible login button once/,
     ]) assert.match(doc, re, re.source);
   }
+});
+
+test("local: the Prime on this computer's USB, with one fix named for each problem", () => {
+  assert.equal(LOCAL, "local");
+  assert.ok(isLocal("local") && !isLocal("laptop"));
+  assert.equal(localProblem(""), null);
+  const nothing = /Nothing was started and nothing was shown on the Prime\.$/;
+  for (const [said, fix] of [
+    ["no Passport Prime on USB", /plug the Prime into this computer \(the one you run on\) and unlock it/],
+    ["Access denied (insufficient permissions)", /udev rule.*sudo install -m 644 '\/data\/70-passport-prime\.rules' \/etc\/udev\/rules\.d\/ && sudo udevadm control --reload && sudo udevadm trigger.*replug/],
+    ["Passport Prime's USB interface stays busy (Resource busy); another ql-usb-relay", /Another program on this computer holds the Prime's USB link.*check local again/],
+    ["USB is not available here: Other error", /USB is not available to this process/],
+    ["Pipe error", /can't be reached over this computer's USB: Pipe error\. Ask the user to unplug and replug/],
+  ]) {
+    const text = localProblem(said, "/data/70-passport-prime.rules");
+    assert.match(text, fix, said);
+    assert.match(text, nothing, said);
+  }
+});
+
+test("local needs no helper or Tailscale: the CLI says what to do instead", () => {
+  const data = tmp("ppa-data-");
+  let r = cli(["check", "local"], { PPA_DATA: data });
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /the USB relay is not installed: run install first/);
+  r = cli(["dial-test", "local"], { PPA_DATA: data });
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /with local there is none\. Run check local instead/);
+  assert.match(helperCommand("local"), /Nothing to run on another computer.*check local, invite local, serve local/);
+  // No tailscale on PATH: devices still offers local.
+  r = spawnSync(process.execPath, [ppa, "devices"], { encoding: "utf8", env: { ...process.env, PPA_DATA: data, PATH: "/nonexistent" } });
+  assert.match(r.stdout, /^here .* local .*no helper, no Tailscale/m);
 });
 
 test("a browser start clears the cached extension code, so a plugin update takes effect", () => {
